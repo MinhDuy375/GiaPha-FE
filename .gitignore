@@ -22,3 +22,9 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Khóa ký app Android và bản nén tạm — không đưa lên Git
+*.keystore
+*.jks
+android.zip
+keystore.properties

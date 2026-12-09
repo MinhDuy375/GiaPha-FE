@@ -7,6 +7,35 @@ const memberService = {
     return res.data;
   },
 
+  // Danh sách phân trang cho trang xây dựng phả hệ (params: page, pageSize, search, gender, status, focusId)
+  getBuilderList: async (params) => {
+    const res = await api.get('/member/builder-list', { params });
+    return res.data;
+  },
+
+  // Hồ sơ một thành viên cùng cha mẹ, vợ/chồng, con cái và quan hệ trực tiếp
+  getBuilderFocus: async (id) => {
+    const res = await api.get(`/member/builder-focus/${id}`);
+    return res.data;
+  },
+
+  getBuilderData: async () => {
+    const res = await api.get('/member/builder-data');
+    return res.data;
+  },
+
+  // Số liệu tổng hợp cho trang chủ (mọi thành viên dòng họ đều xem được)
+  getDashboardSummary: async () => {
+    const res = await api.get('/member/dashboard-summary');
+    return res.data;
+  },
+
+  // Dữ liệu cho màn Thống kê dòng họ (thành viên + quan hệ cha mẹ - con, vợ chồng)
+  getStatistics: async () => {
+    const res = await api.get('/member/statistics');
+    return res.data;
+  },
+
   // Lấy danh sách thành viên
   getMembers: async () => {
     const res = await api.get('/member');

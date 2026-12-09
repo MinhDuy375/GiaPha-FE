@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../contexts/AuthContext";
 import familyTreeService from "../services/familyTreeService";
+import "../styles/onboarding.css";
 
 const IconTree = () => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -69,102 +70,42 @@ export default function Onboarding() {
   };
 
   return (
-    <div style={{
-      minHeight: "100vh",
-      background: "linear-gradient(135deg, #fdf6ec 0%, #fef9f3 50%, #fff8f0 100%)",
-      display: "flex", alignItems: "center", justifyContent: "center",
-      padding: "24px",
-      fontFamily: "var(--font-body, 'Inter', sans-serif)"
-    }}>
-      <div style={{ maxWidth: "520px", width: "100%" }}>
+    <div className="onb-page">
+      <div className="onb-wrap">
+        <header className="onb-head">
+          <p className="onb-brand">Lạc Việt Gia Phả</p>
+          <h1 className="onb-title">Xin chào, {user?.fullName || user?.username}</h1>
+          <p className="onb-sub">Tài khoản của bạn chưa thuộc dòng họ nào. Hãy lập gia phả mới hoặc tham gia một dòng họ đã có.</p>
+        </header>
 
-        {/* Header chào mừng */}
-        <div style={{ textAlign: "center", marginBottom: "40px" }}>
-          <div style={{
-            width: "80px", height: "80px", borderRadius: "24px", margin: "0 auto 24px",
-            background: "linear-gradient(135deg, #c0392b, #96281b)",
-            display: "flex", alignItems: "center", justifyContent: "center",
-            boxShadow: "0 12px 32px rgba(192,57,43,0.3)"
-          }}>
-            <svg width="40" height="40" viewBox="0 0 40 40" fill="none">
-              <path d="M20 6 L20 34 M12 14 L20 6 M28 14 L20 6 M8 24 L20 16 M32 24 L20 16" stroke="white" strokeWidth="2.5" strokeLinecap="round" />
-              <circle cx="20" cy="6" r="2.5" fill="white" />
-              <circle cx="8" cy="24" r="2.5" fill="white" />
-              <circle cx="32" cy="24" r="2.5" fill="white" />
-              <circle cx="20" cy="34" r="2.5" fill="white" />
-            </svg>
-          </div>
-          <h1 style={{ fontSize: "2rem", fontWeight: 800, color: "#1a1208", marginBottom: "8px", letterSpacing: "-0.5px" }}>
-            Xin chào, <span style={{ color: "#c0392b" }}>{user?.fullName || user?.username}</span>!
-          </h1>
-          <p style={{ color: "#6b5a3e", fontSize: "1.0625rem", lineHeight: 1.6 }}>
-            Chào mừng đến với Lạc Việt Gia Phả
-          </p>
-        </div>
-
-        {/* Card chính */}
-        <div style={{
-          background: "white",
-          borderRadius: "20px",
-          padding: "36px",
-          boxShadow: "0 4px 24px rgba(0,0,0,0.08), 0 1px 4px rgba(0,0,0,0.04)",
-          border: "1px solid rgba(192,57,43,0.08)"
-        }}>
-
-          {/* Toggle create / join */}
-          <div style={{ marginBottom: "28px" }}>
-            <div style={{
-              display: "inline-flex", background: "#f5f0eb", borderRadius: "12px", padding: "4px",
-              width: "100%"
-            }}>
-              <button
-                type="button"
-                onClick={() => { setMode("create"); setValue(""); setError(""); }}
-                style={{
-                  flex: 1, padding: "10px 16px", borderRadius: "8px", border: "none", cursor: "pointer",
-                  fontWeight: 600, fontSize: "0.9375rem", transition: "all 0.2s ease",
-                  background: mode === "create" ? "white" : "transparent",
-                  color: mode === "create" ? "#c0392b" : "#6b5a3e",
-                  boxShadow: mode === "create" ? "0 2px 8px rgba(0,0,0,0.1)" : "none",
-                }}
-              >
-                🏠 Tạo dòng họ mới
-              </button>
-              <button
-                type="button"
-                onClick={() => { setMode("join"); setValue(""); setError(""); }}
-                style={{
-                  flex: 1, padding: "10px 16px", borderRadius: "8px", border: "none", cursor: "pointer",
-                  fontWeight: 600, fontSize: "0.9375rem", transition: "all 0.2s ease",
-                  background: mode === "join" ? "white" : "transparent",
-                  color: mode === "join" ? "#c0392b" : "#6b5a3e",
-                  boxShadow: mode === "join" ? "0 2px 8px rgba(0,0,0,0.1)" : "none",
-                }}
-              >
-                🔑 Tham gia dòng họ
-              </button>
-            </div>
+        <section className="onb-card">
+          <div className="onb-switch" role="tablist" aria-label="Chọn cách bắt đầu">
+            <button
+              type="button" role="tab" aria-selected={mode === "create"}
+              className={mode === "create" ? "is-active" : ""}
+              onClick={() => { setMode("create"); setValue(""); setError(""); }}
+            >
+              Lập gia phả mới
+            </button>
+            <button
+              type="button" role="tab" aria-selected={mode === "join"}
+              className={mode === "join" ? "is-active" : ""}
+              onClick={() => { setMode("join"); setValue(""); setError(""); }}
+            >
+              Tham gia bằng mã
+            </button>
           </div>
 
-          {/* Câu hỏi */}
-          <div style={{ marginBottom: "24px" }}>
+          <div className="onb-intro">
             {mode === "create" ? (
               <>
-                <p style={{ fontSize: "1.0625rem", fontWeight: 600, color: "#1a1208", marginBottom: "6px" }}>
-                  Đây có phải lần đầu bạn đến với Lạc Việt Gia Phả?
-                </p>
-                <p style={{ fontSize: "0.9rem", color: "#6b5a3e", lineHeight: 1.5 }}>
-                  Hãy nhập tên dòng họ của bạn để bắt đầu. Bạn sẽ trở thành người quản trị đầu tiên.
-                </p>
+                <h2>Tên dòng họ</h2>
+                <p>Bạn sẽ là người quản trị đầu tiên và có thể mời thêm người thân sau.</p>
               </>
             ) : (
               <>
-                <p style={{ fontSize: "1.0625rem", fontWeight: 600, color: "#1a1208", marginBottom: "6px" }}>
-                  Nhập mã tham gia dòng họ
-                </p>
-                <p style={{ fontSize: "0.9rem", color: "#6b5a3e", lineHeight: 1.5 }}>
-                  Liên hệ trưởng tộc hoặc quản trị viên dòng họ để lấy mã tham gia (6 ký tự).
-                </p>
+                <h2>Mã tham gia</h2>
+                <p>Mã gồm 6 ký tự, do trưởng tộc hoặc quản trị viên dòng họ cung cấp.</p>
               </>
             )}
           </div>
@@ -178,42 +119,26 @@ export default function Onboarding() {
           ))}
 
           {error && (
-            <div className="alert alert-error" role="alert" style={{ marginBottom: "20px" }}>
+            <div className="alert alert-error" role="alert" style={{ marginBottom: 16 }}>
               <IconAlert /><span>{error}</span>
             </div>
           )}
           {success && (
-            <div className="alert alert-success" role="status" style={{ marginBottom: "20px" }}>
+            <div className="alert alert-success" role="status" style={{ marginBottom: 16 }}>
               <span>{success}</span>
             </div>
           )}
 
           <form onSubmit={handleSubmit} noValidate>
-            <div style={{ position: "relative", marginBottom: "20px" }}>
-              <div style={{
-                position: "absolute", left: "14px", top: "50%", transform: "translateY(-50%)",
-                width: "20px", height: "20px", color: "#c0392b", opacity: 0.7
-              }}>
-                {mode === "create" ? <IconTree /> : <IconKey />}
-              </div>
+            <div className="onb-field">
+              <span className="onb-field-icon">{mode === "create" ? <IconTree /> : <IconKey />}</span>
               <input
                 type="text"
-                placeholder={mode === "create" ? "Nhập dòng họ của bạn..." : "Nhập mã tham gia (VD: A1B2C3)..."}
+                className={mode === "join" ? "is-code" : ""}
+                placeholder={mode === "create" ? "VD: Họ Nguyễn Văn – Nam Định" : "VD: A1B2C3"}
+                aria-label={mode === "create" ? "Tên dòng họ" : "Mã tham gia"}
                 value={value}
                 onChange={(e) => setValue(e.target.value)}
-                style={{
-                  width: "100%", padding: "14px 16px 14px 44px",
-                  fontSize: "1rem", border: "2px solid #e8ddd0",
-                  borderRadius: "12px", outline: "none",
-                  background: "#fdfaf7",
-                  transition: "border-color 0.2s ease",
-                  boxSizing: "border-box",
-                  fontFamily: mode === "join" ? "monospace" : "inherit",
-                  letterSpacing: mode === "join" ? "0.1em" : "normal",
-                  textTransform: mode === "join" ? "uppercase" : "none",
-                }}
-                onFocus={(e) => e.target.style.borderColor = "#c0392b"}
-                onBlur={(e) => e.target.style.borderColor = "#e8ddd0"}
                 autoFocus
                 required
               />
@@ -223,39 +148,17 @@ export default function Onboarding() {
               type="submit"
               className="btn btn-primary btn-full btn-lg"
               disabled={loading || !value.trim()}
-              style={{ marginBottom: "0" }}
             >
               {loading ? (
                 <span className="spinner" aria-label="Đang xử lý..." />
               ) : (
-                mode === "create" ? "🌳 Bắt đầu gia phả" : "✅ Tham gia dòng họ"
+                mode === "create" ? "Tạo gia phả" : "Gửi yêu cầu tham gia"
               )}
             </button>
           </form>
+        </section>
 
-          {/* Thống kê nhỏ */}
-          <div style={{
-            display: "flex", gap: "16px", marginTop: "32px", paddingTop: "24px",
-            borderTop: "1px solid #f0e8df"
-          }}>
-            {[
-              { icon: "🌳", num: "500+", label: "Dòng họ" },
-              { icon: "👥", num: "10K+", label: "Thành viên" },
-              { icon: "📜", num: "50+", label: "Tỉnh thành" },
-            ].map(({ icon, num, label }) => (
-              <div key={label} style={{ flex: 1, textAlign: "center" }}>
-                <div style={{ fontSize: "1.25rem", marginBottom: "4px" }}>{icon}</div>
-                <div style={{ fontSize: "1.125rem", fontWeight: 800, color: "#c0392b" }}>{num}</div>
-                <div style={{ fontSize: "0.75rem", color: "#9b8b74" }}>{label}</div>
-              </div>
-            ))}
-          </div>
-        </div>
-
-        {/* Footer hint */}
-        <p style={{ textAlign: "center", marginTop: "24px", fontSize: "0.875rem", color: "#9b8b74" }}>
-          Bạn có thể tham gia nhiều dòng họ khác nhau sau khi hoàn tất.
-        </p>
+        <p className="onb-foot">Sau này bạn vẫn có thể tham gia thêm dòng họ khác.</p>
       </div>
     </div>
   );

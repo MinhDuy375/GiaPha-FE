@@ -1,361 +1,270 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useEffect, useMemo, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import Navbar from '../components/Navbar';
 import memberService from '../services/memberService';
 import { useFamilyTree } from '../contexts/FamilyTreeContext';
-import { MemberFormModal } from './FamilyTree';
-import MemberViewModal from '../components/MemberViewModal';
-import { formatMemberLunarDate } from '../utils/lunarCalendar';
-import { exportMembersToExcel } from '../utils/excelUtils';
+import { openMemberProfile } from '../utils/memberProfileNav';
 import { API_ORIGIN } from '../services/api';
-import FilterPanel from '../components/FilterPanel';
+import { useMasterOptions, optionName } from '../utils/masterOptions';
+import { normalizeText } from '../components/ui/internal/utils';
+import {
+    Alert, Badge, Button, DataTable, EmptyState, Icon, PageHeader, Pagination, Select, Spinner, Tabs, TextField, useFeedback,
+} from '../components/ui';
 
-const IconSearch = () => (
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" />
-    </svg>
-);
-const IconRefresh = () => (
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <polyline points="23 4 23 10 17 10" /><polyline points="1 20 1 14 7 14" />
-        <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15" />
-    </svg>
-);
-const IconPlus = () => (
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-        <line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" />
-    </svg>
-);
-const IconDownload = () => (
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="7 10 12 15 17 10" /><line x1="12" y1="15" x2="12" y2="3" />
+const CARD_PAGE_SIZE = 24;
+const TABLE_PAGE_SIZE = 20;
+const fallbackAvatar = member => (member.gender === 1 ? '/women.jpg' : '/man.jpg');
+const avatarOf = member => (member.avatarUrl ? (member.avatarUrl.startsWith('http') ? member.avatarUrl : `${API_ORIGIN}${member.avatarUrl}`) : fallbackAvatar(member));
+const yearsOf = member => `${member.birthYear || '?'} – ${member.deathYear || (member.isAlive ? 'nay' : '?')}`;
+
+const SORTERS = {
+    name: (first, second) => (first.fullName || '').localeCompare(second.fullName || '', 'vi'),
+    generation: (first, second) => (first.generationLevel || 0) - (second.generationLevel || 0),
+    birth: (first, second) => (first.birthYear || 9999) - (second.birthYear || 9999),
+};
+
+const ViewIcon = ({ mode }) => (
+    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d={mode === 'table' ? 'M3 5h18M3 12h18M3 19h18' : 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z'} />
     </svg>
 );
 
 export default function Members() {
     const navigate = useNavigate();
+    const location = useLocation();
     const { hasPermission } = useFamilyTree();
+    const { toast, confirm } = useFeedback();
+    const genderOptions = useMasterOptions('GENDER');
+    const liveOptions = useMasterOptions('LIVE_STAT');
+    const canCreate = hasPermission('member_list.create');
+    const canEdit = hasPermission('member_list.edit');
+    const canDelete = hasPermission('member_list.delete');
+    const canExport = hasPermission('tree_view.export');
+
+    const [viewMode, setViewMode] = useState(() => localStorage.getItem('membersViewMode') || 'table');
+    const changeViewMode = mode => { setViewMode(mode); localStorage.setItem('membersViewMode', mode); };
     const [members, setMembers] = useState([]);
     const [search, setSearch] = useState('');
-    const [gender, setGender] = useState('all');
+    const [gender, setGender] = useState('');
     const [status, setStatus] = useState('all');
+    const [generations, setGenerations] = useState([]);
     const [sortBy, setSortBy] = useState('name');
-    const [filterOpen, setFilterOpen] = useState(false);
-    const [draftSearch, setDraftSearch] = useState(search);
-    const [draftGender, setDraftGender] = useState(gender);
-    const [draftStatus, setDraftStatus] = useState(status);
-    const [draftSortBy, setDraftSortBy] = useState(sortBy);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState('');
-    const [modalOpen, setModalOpen] = useState(false);
-    const [editingMember, setEditingMember] = useState(null);
-    const [selectedMember, setSelectedMember] = useState(null);
-    const [relationships, setRelationships] = useState([]);
-    const [nodeById, setNodeById] = useState(new Map());
-    const [currentPage, setCurrentPage] = useState(1);
-    const pageSize = 10;
+    const [cardPage, setCardPage] = useState(1);
+
+    const openProfile = member => openMemberProfile(navigate, location, member.id);
+    const openCreate = () => openMemberProfile(navigate, location, 'new');
 
     const loadMembers = async () => {
         setLoading(true);
-        setError('');
         try {
             const membersList = await memberService.getMembers();
             setMembers(membersList);
-            const treeData = await memberService.getTreeData();
-            setRelationships(treeData.relationships || []);
-            setNodeById(new Map((treeData.members || []).map(m => [String(m.id), m])));
+            setError('');
         } catch (exception) {
             setError(exception.response?.data?.message || 'Không thể tải danh sách thành viên.');
         } finally {
             setLoading(false);
         }
     };
+    // Tải trong microtask để không setState đồng bộ trong effect.
+    useEffect(() => { Promise.resolve().then(loadMembers); }, []);
 
-    useEffect(() => { loadMembers(); }, []);
+    const generationOptions = useMemo(() => [...new Set(members.map(member => member.generationLevel).filter(Boolean))]
+        .sort((a, b) => a - b)
+        .map(level => ({ value: level, label: `Đời ${level}`, description: `${members.filter(member => member.generationLevel === level).length} người` })), [members]);
 
-    const filteredMembers = useMemo(() => members
-        .filter(member => !search || member.fullName?.toLowerCase().includes(search.toLowerCase()))
-        .filter(member => gender === 'all' || String(member.gender) === gender)
-        .filter(member => status === 'all' || (status === 'alive' ? member.isAlive : !member.isAlive))
-        .sort((first, second) => {
-            if (sortBy === 'generation') return (first.generationLevel || 0) - (second.generationLevel || 0);
-            if (sortBy === 'birth') return (first.birthYear || 9999) - (second.birthYear || 9999);
-            return (first.fullName || '').localeCompare(second.fullName || '', 'vi');
-        }), [members, search, gender, status, sortBy]);
+    const filteredMembers = useMemo(() => {
+        const needle = normalizeText(search);
+        const generationSet = new Set(generations.map(Number));
+        return members
+            .filter(member => !needle || normalizeText(`${member.fullName} ${member.otherNames || ''} ${member.courtesyName || ''}`).includes(needle))
+            .filter(member => !gender || String(member.gender) === String(gender))
+            .filter(member => status === 'all' || (status === 'alive' ? member.isAlive : !member.isAlive))
+            .filter(member => generationSet.size === 0 || generationSet.has(Number(member.generationLevel)))
+            .sort(SORTERS[sortBy]);
+    }, [members, search, gender, status, generations, sortBy]);
 
-    const pageCount = Math.max(1, Math.ceil(filteredMembers.length / pageSize));
-    const safePage = Math.min(currentPage, pageCount);
-    const startIndex = (safePage - 1) * pageSize;
-    const paginatedMembers = filteredMembers.slice(startIndex, startIndex + pageSize);
+    const hasFilter = Boolean(search || gender || status !== 'all' || generations.length);
+    const resetFilter = () => { setSearch(''); setGender(''); setStatus('all'); setGenerations([]); setCardPage(1); };
+    const withPageReset = setter => value => { setter(value); setCardPage(1); };
 
-    useEffect(() => {
-        setCurrentPage(1);
-    }, [search, gender, status, sortBy]);
-
-    const { parents: selectedParents, spouses: selectedSpouses, descendantStats } = useMemo(() => {
-        if (!selectedMember || !relationships.length) return { parents: [], spouses: [], descendantStats: null };
-
-        const rels = relationships.filter(r => r.person_a === selectedMember.id || r.person_b === selectedMember.id);
-        const parents = rels.filter(r => r.type === 'parent' && r.person_b === selectedMember.id);
-        const children = rels.filter(r => r.type === 'parent' && r.person_a === selectedMember.id);
-        const spouses = rels.filter(r => r.type === 'marriage');
-
-        const childIds = children.map(r => r.person_b);
-        const childNodes = childIds.map(id => nodeById.get(String(id))).filter(Boolean);
-        const sonCount = childNodes.filter(c => c.gender === 'male').length;
-        const daughterCount = childNodes.filter(c => c.gender === 'female').length;
-
-        const spousesOfChildren = relationships.filter(r => r.type === 'marriage' && (childIds.includes(r.person_a) || childIds.includes(r.person_b)));
-        const daughtersInLaw = spousesOfChildren.filter(r => {
-            const spId = childIds.includes(r.person_a) ? r.person_b : r.person_a;
-            return nodeById.get(String(spId))?.gender === 'female';
-        }).length;
-        const sonsInLaw = spousesOfChildren.filter(r => {
-            const spId = childIds.includes(r.person_a) ? r.person_b : r.person_a;
-            return nodeById.get(String(spId))?.gender === 'male';
-        }).length;
-
-        const grandChildRelations = relationships.filter(r => r.type === 'parent' && childIds.includes(r.person_a));
-        let paternalGrandchildren = 0;
-        let maternalGrandchildren = 0;
-        grandChildRelations.forEach(r => {
-            const parentNode = nodeById.get(String(r.person_a));
-            if (parentNode?.gender === 'male') paternalGrandchildren++;
-            else if (parentNode?.gender === 'female') maternalGrandchildren++;
-        });
-
-        return {
-            parents,
-            spouses,
-            descendantStats: {
-                totalChildren: sonCount + daughterCount,
-                sonCount, daughterCount,
-                daughtersInLaw, sonsInLaw,
-                paternalGrandchildren, maternalGrandchildren
-            }
-        };
-    }, [selectedMember, relationships, nodeById]);
-
-    const resetFilter = () => {
-        setDraftSearch('');
-        setDraftGender('all');
-        setDraftStatus('all');
-        setDraftSortBy('name');
-        setSearch('');
-        setGender('all');
-        setStatus('all');
-        setSortBy('name');
-        setFilterOpen(false);
-    };
-
-    const applyFilter = () => {
-        setSearch(draftSearch);
-        setGender(draftGender);
-        setStatus(draftStatus);
-        setSortBy(draftSortBy);
-        setFilterOpen(false);
-    };
+    const aliveCount = members.filter(member => member.isAlive).length;
+    const statusLabel = value => optionName(liveOptions, value) || (value === 'alive' ? 'Còn sống' : 'Đã mất');
 
     const handleDelete = async member => {
-        if (!hasPermission('member_list.delete') || !window.confirm(`Xóa thành viên ${member.fullName}?`)) return;
-        try {
-            await memberService.deleteMember(member.id);
-            await loadMembers();
-        } catch (exception) {
-            setError(exception.response?.data?.message || 'Không thể xóa thành viên.');
-        }
-    };
-
-    const handleCreate = async data => {
-        const { avatarFile, ...memberData } = data;
-        const result = await memberService.createMember(memberData);
-        if (avatarFile && result.id) await memberService.uploadAvatar(result.id, avatarFile);
+        if (!canDelete) return;
+        const ok = await confirm({
+            variant: 'danger',
+            title: 'Xóa thành viên?',
+            message: <>Xóa <b>{member.fullName}</b> khỏi gia phả. Các quan hệ liên quan cũng bị ảnh hưởng.</>,
+            confirmText: 'Xóa',
+            onConfirm: () => memberService.deleteMember(member.id),
+        });
+        if (!ok) return;
+        toast.success(`Đã xóa ${member.fullName}.`);
         await loadMembers();
     };
-
-    const handleSave = async data => {
-        const { avatarFile, ...memberData } = data;
-        await memberService.updateMember(editingMember.id, memberData);
-        if (avatarFile) await memberService.uploadAvatar(editingMember.id, avatarFile);
-        setEditingMember(null);
-        await loadMembers();
-    };
-
-    const openEdit = member => setEditingMember({
-        ...member,
-        full_name: member.fullName,
-        birth_year: member.birthYear,
-        death_year: member.deathYear,
-        birth_month: member.birthMonth,
-        birth_day: member.birthDay,
-        death_month: member.deathMonth,
-        death_day: member.deathDay,
-        avatar_url: member.avatarUrl,
-        generation: member.generationLevel,
-        occupation: member.occupation,
-        current_residence: member.currentResidence,
-        is_in_law: member.isInLaw,
-        birth_order: member.birthOrder,
-        taboo_name: member.tabooName,
-        courtesy_name: member.courtesyName,
-        other_names: member.otherNames,
-        birth_date_lunar: member.birthDateLunar,
-        birth_lunar_year: member.birthLunarYear,
-        birth_lunar_month: member.birthLunarMonth,
-        birth_lunar_day: member.birthLunarDay,
-        death_date_lunar: member.deathDateLunar,
-        death_lunar_year: member.deathLunarYear,
-        death_lunar_month: member.deathLunarMonth,
-        death_lunar_day: member.deathLunarDay,
-        phone_number: member.phoneNumber,
-    });
 
     const exportExcel = () => {
-        const rows = [['Họ và tên', 'Giới tính', 'Đời', 'Năm sinh', 'Năm mất', 'Nghề nghiệp', 'Nơi ở', 'Trạng thái'], ...filteredMembers.map(member => [member.fullName, member.gender === 0 ? 'Nam' : member.gender === 1 ? 'Nữ' : 'Khác', member.generationLevel || '', member.birthYear || '', member.deathYear || '', member.occupation || '', member.currentResidence || '', member.isAlive ? 'Còn sống' : 'Đã mất'])];
-        const csv = '\ufeff' + rows.map(row => row.map(value => `"${String(value).replaceAll('"', '""')}"`).join(',')).join('\r\n');
+        const rows = [['Họ và tên', 'Giới tính', 'Đời', 'Năm sinh', 'Năm mất', 'Nghề nghiệp', 'Nơi ở', 'Trạng thái'], ...filteredMembers.map(member => [member.fullName, optionName(genderOptions, member.gender, 'Khác'), member.generationLevel || '', member.birthYear || '', member.deathYear || '', member.occupation || '', member.currentResidence || '', member.isAlive ? 'Còn sống' : 'Đã mất'])];
+        const csv = '﻿' + rows.map(row => row.map(value => `"${String(value).replaceAll('"', '""')}"`).join(',')).join('\r\n');
         const link = document.createElement('a'); link.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' })); link.download = 'danh-sach-thanh-vien.xls'; link.click(); URL.revokeObjectURL(link.href);
+        toast.success(`Đã xuất ${filteredMembers.length} thành viên${hasFilter ? ' (theo bộ lọc hiện tại)' : ''}.`);
     };
+
+    const rowActions = member => (
+        <div className="ui-actions-cell">
+            <Button size="sm" variant="text" color="neutral" iconOnly icon={<Icon name="eye" />} title={canEdit ? 'Xem / sửa hồ sơ' : 'Xem hồ sơ'} onClick={() => openProfile(member)} />
+            {canDelete && <Button size="sm" variant="text" color="danger" iconOnly icon={<Icon name="trash" />} title="Xóa" onClick={() => handleDelete(member)} />}
+        </div>
+    );
+
+    const columns = [
+        {
+            key: 'fullName', title: 'Thành viên', sortable: true, mobilePrimary: true,
+            render: member => <div style={{ display: 'flex', alignItems: 'center', gap: 10, fontWeight: 700 }}>
+                <img src={avatarOf(member)} alt="" style={{ width: 34, height: 34, borderRadius: '50%', objectFit: 'cover', flexShrink: 0 }} onError={e => { e.currentTarget.src = fallbackAvatar(member); }} />
+                <span>{member.fullName}</span>
+                {member.isInLaw && <Badge size="sm" color="accent" shape="rounded">{member.gender === 1 ? 'Dâu' : 'Rể'}</Badge>}
+            </div>,
+        },
+        { key: 'gender', title: 'Giới tính', sortable: true, sortValue: member => optionName(genderOptions, member.gender, 'Khác'), render: member => optionName(genderOptions, member.gender, 'Khác') },
+        { key: 'generationLevel', title: 'Đời', sortable: true, align: 'center', width: 70, render: member => member.generationLevel || '—' },
+        {
+            key: 'birthYear', title: 'Sinh – mất', sortable: true,
+            render: member => <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>{yearsOf(member)}{member.isAlive === false && <Badge size="sm" color="neutral">Đã mất</Badge>}</span>,
+        },
+        { key: 'occupation', title: 'Nghề nghiệp', sortable: true, render: member => member.occupation || <span className="ui-muted">Chưa cập nhật</span> },
+        {
+            key: 'note', title: 'Ghi chú', hideOnMobile: true,
+            render: member => <span title={member.note || ''} style={{ display: 'block', maxWidth: 180, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', color: 'var(--color-text-secondary)' }}>{member.note || '—'}</span>,
+        },
+        { key: 'actions', title: '', align: 'right', render: rowActions },
+    ];
+
+    const cardPageCount = Math.max(1, Math.ceil(filteredMembers.length / CARD_PAGE_SIZE));
+    const safeCardPage = Math.min(cardPage, cardPageCount);
+    const pagedCards = filteredMembers.slice((safeCardPage - 1) * CARD_PAGE_SIZE, safeCardPage * CARD_PAGE_SIZE);
+
+    const emptyProps = {
+        title: hasFilter ? 'Không tìm thấy thành viên phù hợp' : 'Chưa có thành viên',
+        description: hasFilter ? 'Thử từ khóa khác hoặc bỏ bớt bộ lọc.' : 'Thêm thành viên đầu tiên để bắt đầu gia phả.',
+        action: hasFilter
+            ? <Button size="sm" variant="outline" onClick={resetFilter}>Xóa bộ lọc</Button>
+            : canCreate && <Button size="sm" icon={<Icon name="plus" />} onClick={openCreate}>Thêm thành viên</Button>,
+    };
+
+    const toolbar = <>
+        <div style={{ width: 240, maxWidth: '100%' }}>
+            <TextField
+                size="sm"
+                icon={<Icon name="search" />}
+                placeholder="Tìm theo họ tên, tên khác..."
+                value={search}
+                onChange={event => withPageReset(setSearch)(event.target.value)}
+                aria-label="Tìm thành viên"
+                suffix={search && <button type="button" className="ui-select__clear" onClick={() => withPageReset(setSearch)('')} aria-label="Xóa từ khóa"><Icon name="close" size={14} /></button>}
+            />
+        </div>
+        <Tabs
+            variant="pill"
+            size="sm"
+            value={status}
+            onChange={withPageReset(setStatus)}
+            aria-label="Lọc trạng thái"
+            items={[
+                { value: 'all', label: 'Tất cả', count: members.length },
+                { value: 'alive', label: statusLabel('alive'), count: aliveCount },
+                { value: 'deceased', label: statusLabel('deceased'), count: members.length - aliveCount },
+            ]}
+        />
+        <div style={{ width: 150 }}>
+            <Select size="sm" clearable placeholder="Giới tính" options={genderOptions.map(option => ({ value: option.dataValue, label: option.name }))} value={gender} onChange={withPageReset(setGender)} />
+        </div>
+        <div style={{ width: 200 }}>
+            <Select size="sm" multiple chips={false} clearable searchable placeholder="Mọi đời" options={generationOptions} value={generations} onChange={withPageReset(setGenerations)} />
+        </div>
+        {viewMode === 'card' && <div style={{ width: 170 }}>
+            <Select size="sm" options={[{ value: 'name', label: 'Theo tên' }, { value: 'generation', label: 'Theo đời' }, { value: 'birth', label: 'Theo năm sinh' }]} value={sortBy} onChange={setSortBy} />
+        </div>}
+        {hasFilter && <Button size="sm" variant="text" color="neutral" icon={<Icon name="close" />} onClick={resetFilter}>Xóa lọc</Button>}
+    </>;
 
     return (
         <div className="page members-page-container">
-            <style dangerouslySetInnerHTML={{__html: `
-                .members-header-row {
-                    display: flex;
-                    align-items: center;
-                    justify-content: space-between;
-                    margin-bottom: 24px;
-                    flex-wrap: wrap;
-                    gap: 16px;
-                }
-                .members-header-actions {
-                    display: flex;
-                    gap: 10px;
-                }
-                @media (max-width: 1024px) {
-                    .desktop-only { display: none !important; }
-                    .members-header-actions .btn { padding: 0 10px; }
-                }
-            `}} />
             <Navbar />
-
             <main className="page-content">
-                <div className="members-header-row">
-                    <div className="section-header" style={{ display: 'flex', alignItems: 'center', gap: 16, marginBottom: 0 }}>
-                        <h1 className="section-title" style={{ marginBottom: 0 }}>Danh sách thành viên</h1>
-                        <div style={{ display: 'inline-flex', padding: 3, gap: 2, background: 'var(--color-surface-2)', border: '1px solid var(--color-border)', borderRadius: 8 }} role="tablist">
-                            <button className="btn btn-ghost btn-sm" onClick={() => navigate('/family-tree')}>Cây</button>
-                            <button className="btn btn-sm" style={{ background: 'var(--color-primary)', color: '#fff', border: 0 }} aria-selected="true">Danh sách</button>
-                        </div>
-                    </div>
-                    <div className="members-header-actions">
-                        <button className="btn btn-secondary btn-sm" type="button" onClick={() => setFilterOpen(!filterOpen)}>
-                            <IconSearch /><span className="desktop-only">Lọc</span>
-                        </button>
-                        <button className="btn btn-primary btn-sm" disabled={!hasPermission('member_list.create')} onClick={() => setModalOpen(true)}>
-                            <IconPlus /> <span className="desktop-only">Thêm mới</span>
-                        </button>
-                        <button className="btn btn-secondary btn-sm" disabled={!hasPermission('tree_view.export')} onClick={exportExcel}>
-                            <IconDownload /> <span className="desktop-only">Xuất</span>
-                        </button>
-                        <button className="btn btn-secondary btn-sm" onClick={loadMembers}>
-                            <IconRefresh /> <span className="desktop-only">Làm mới</span>
-                        </button>
-                    </div>
-                </div>
+                <PageHeader
+                    title="Danh sách thành viên"
+                    actions={<>
+                        <Tabs
+                            variant="pill"
+                            size="sm"
+                            value="list"
+                            onChange={value => value === 'tree' && navigate('/family-tree')}
+                            aria-label="Chế độ xem gia phả"
+                            items={[{ value: 'tree', label: 'Cây', icon: <Icon name="tree" /> }, { value: 'list', label: 'Danh sách', icon: <Icon name="users" /> }]}
+                        />
+                        <Tabs
+                            variant="pill"
+                            size="sm"
+                            value={viewMode}
+                            onChange={changeViewMode}
+                            aria-label="Kiểu hiển thị"
+                            items={[{ value: 'table', label: 'Bảng', icon: <ViewIcon mode="table" /> }, { value: 'card', label: 'Thẻ', icon: <ViewIcon mode="card" /> }]}
+                        />
+                        {canExport && <Button variant="outline" color="neutral" icon={<Icon name="download" />} onClick={exportExcel} disabled={filteredMembers.length === 0}>Xuất</Button>}
+                        <Button variant="outline" color="neutral" iconOnly icon={<Icon name="refresh" />} title="Làm mới" onClick={loadMembers} loading={loading} />
+                        {canCreate && <Button icon={<Icon name="plus" />} onClick={openCreate}>Thêm mới</Button>}
+                    </>}
+                />
 
-                {(search || gender !== 'all' || status !== 'all') && (
-                    <div style={{ padding: '0 0 16px 0', display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                        <span style={{ color: 'var(--color-text-muted)', fontSize: '.84rem' }}>
-                            Đang lọc: 
-                            {search ? ` Từ khóa "${search}"` : ''}
-                            {gender !== 'all' ? ` · ${gender === '0' ? 'Nam' : gender === '1' ? 'Nữ' : 'Khác'}` : ''}
-                            {status !== 'all' ? ` · ${status === 'alive' ? 'Còn sống' : 'Đã mất'}` : ''}
-                        </span>
+                {error && <Alert variant="error" style={{ marginBottom: 16 }} action={<Button size="sm" variant="soft" color="danger" onClick={loadMembers}>Thử lại</Button>}>{error}</Alert>}
+
+                {viewMode === 'table' ? (
+                    <DataTable
+                        columns={columns}
+                        data={filteredMembers}
+                        loading={loading}
+                        pageSize={TABLE_PAGE_SIZE}
+                        onRowClick={openProfile}
+                        toolbar={toolbar}
+                        emptyTitle={emptyProps.title}
+                        emptyDescription={emptyProps.description}
+                        emptyAction={emptyProps.action}
+                    />
+                ) : (
+                    <div className="card members-table-card">
+                        <div className="ui-table-toolbar">{toolbar}</div>
+                        {loading ? <div style={{ padding: 40, display: 'flex', justifyContent: 'center', color: 'var(--color-primary)' }}><Spinner size="lg" label="Đang tải" /></div>
+                            : filteredMembers.length === 0 ? <EmptyState {...emptyProps} />
+                                : <>
+                                    <div className="members-card-grid">
+                                        {pagedCards.map(member => (
+                                            <article key={member.id} className={`member-card${member.isAlive === false ? ' is-deceased' : ''}${member.gender === 1 ? ' is-female' : ''}`}>
+                                                <button type="button" className="member-card-main" onClick={() => openProfile(member)}>
+                                                    <span className="member-card-avatar"><img src={avatarOf(member)} alt="" onError={e => { e.currentTarget.src = fallbackAvatar(member); }} /></span>
+                                                    <strong>{member.fullName}</strong>
+                                                    <span className="member-card-meta">Đời {member.generationLevel || '?'} · {optionName(genderOptions, member.gender, 'Khác')}{member.isInLaw ? ` · ${member.gender === 1 ? 'Dâu' : 'Rể'}` : ''}</span>
+                                                    <span className="member-card-years">{yearsOf(member)}</span>
+                                                    {member.occupation && <span className="member-card-job">{member.occupation}</span>}
+                                                </button>
+                                                <div className="member-card-actions">
+                                                    <Button size="sm" variant="outline" color="neutral" onClick={() => openProfile(member)}>{canEdit ? 'Xem / sửa' : 'Xem'}</Button>
+                                                    {canDelete && <Button size="sm" variant="text" color="danger" iconOnly icon={<Icon name="trash" />} title="Xóa" onClick={() => handleDelete(member)} />}
+                                                </div>
+                                            </article>
+                                        ))}
+                                    </div>
+                                    <div className="ui-table-footer">
+                                        <Pagination page={safeCardPage} pageCount={cardPageCount} total={filteredMembers.length} pageSize={CARD_PAGE_SIZE} onChange={setCardPage} />
+                                    </div>
+                                </>}
                     </div>
                 )}
-
-                <FilterPanel open={filterOpen} onClose={() => setFilterOpen(false)} onReset={resetFilter} onApply={applyFilter}>
-                    <div className="filter-grid">
-                        <label className="filter-field full">
-                            <span>Từ khóa</span>
-                            <input className="input" value={draftSearch} onChange={event => setDraftSearch(event.target.value)} placeholder="Tìm theo họ tên..." />
-                        </label>
-                        <label className="filter-field">
-                            <span>Giới tính</span>
-                            <select className="input" value={draftGender} onChange={event => setDraftGender(event.target.value)}>
-                                <option value="all">Tất cả giới tính</option><option value="0">Nam</option><option value="1">Nữ</option><option value="2">Khác</option>
-                            </select>
-                        </label>
-                        <label className="filter-field">
-                            <span>Trạng thái</span>
-                            <select className="input" value={draftStatus} onChange={event => setDraftStatus(event.target.value)}>
-                                <option value="all">Tất cả trạng thái</option><option value="alive">Còn sống</option><option value="dead">Đã mất</option>
-                            </select>
-                        </label>
-                        <label className="filter-field">
-                            <span>Sắp xếp</span>
-                            <select className="input" value={draftSortBy} onChange={event => setDraftSortBy(event.target.value)}>
-                                <option value="name">Sắp xếp theo tên</option><option value="generation">Theo đời</option><option value="birth">Theo năm sinh</option>
-                            </select>
-                        </label>
-                    </div>
-                </FilterPanel>
-
-                {error && <div className="alert alert-error" style={{ marginBottom: 16 }}>{error}</div>}
-                <div className="card members-table-card" style={{ overflowX: 'auto' }}>
-                    {loading ? <div style={{ padding: 40, textAlign: 'center', color: 'var(--color-text-muted)' }}>Đang tải danh sách...</div> : (
-                        <>
-                            <table className="members-table" style={{ width: '100%', borderCollapse: 'collapse', minWidth: 760 }}>
-                                <thead><tr style={{ textAlign: 'left', borderBottom: '1px solid var(--color-border)' }}>
-                                    <th style={{ padding: '14px 16px', width: 60 }}>STT</th><th style={{ padding: '14px 16px' }}>Thành viên</th><th style={{ padding: '14px 16px' }}>Giới tính</th><th style={{ padding: '14px 16px' }}>Đời</th><th style={{ padding: '14px 16px' }}>Sinh - mất</th><th style={{ padding: '14px 16px' }}>Nghề nghiệp</th><th style={{ padding: '14px 16px' }}>Ghi chú</th><th style={{ padding: '14px 16px' }}>Thao tác</th>
-                                </tr></thead>
-                                <tbody>{paginatedMembers.map((member, index) => <tr key={member.id} style={{ borderBottom: '1px solid var(--color-border)' }}>
-                                    <td style={{ padding: '13px 16px', color: 'var(--color-text-muted)' }}>{startIndex + index + 1}</td>
-                                    <td style={{ padding: '13px 16px', fontWeight: 700 }}><div style={{ display: 'flex', alignItems: 'center', gap: 10 }}><div style={{ width: 34, height: 34, borderRadius: '50%', overflow: 'hidden', flexShrink: 0 }}>
-                                      <img
-                                        src={member.avatarUrl ? (member.avatarUrl.startsWith('http') ? member.avatarUrl : `${API_ORIGIN}${member.avatarUrl}`) : (member.gender === 1 ? '/women.jpg' : '/man.jpg')}
-                                        alt=""
-                                        style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-                                        onError={(e) => { e.currentTarget.src = member.gender === 1 ? '/women.jpg' : '/man.jpg'; }}
-                                      />
-                                    </div><span>{member.fullName}</span></div></td>
-                                    <td style={{ padding: '13px 16px' }}>{member.gender === 0 ? 'Nam' : member.gender === 1 ? 'Nữ' : 'Khác'}</td>
-                                    <td style={{ padding: '13px 16px' }}>{member.generationLevel || 'Không rõ'}</td>
-                                    <td style={{ padding: '13px 16px' }}>{member.birthYear || '?'} - {member.deathYear || (member.isAlive ? 'nay' : '?')}</td>
-                                    <td style={{ padding: '13px 16px' }}>{member.occupation || 'Chưa cập nhật'}</td>
-                                    <td style={{ padding: '13px 16px', maxWidth: 180, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', color: 'var(--color-text-secondary)' }} title={member.note || ''}>{member.note || 'Không có ghi chú'}</td>
-                                    <td style={{ padding: '13px 16px', whiteSpace: 'nowrap' }}>
-                                        <button className="btn btn-secondary btn-sm" onClick={() => setSelectedMember(member)}>Xem</button>{' '}
-                                        <button className="btn btn-secondary btn-sm" disabled={!hasPermission('member_list.edit')} onClick={() => openEdit(member)}>Sửa</button>{' '}
-                                        <button className="btn btn-sm" disabled={!hasPermission('member_list.delete')} onClick={() => handleDelete(member)} style={{ color: '#ef4444' }}>Xóa</button>
-                                    </td>
-                                </tr>)}</tbody>
-                            </table>
-
-                            <div className="members-pagination">
-                                <button className="btn btn-secondary btn-sm" disabled={safePage <= 1} onClick={() => setCurrentPage(page => Math.max(1, page - 1))}>Trước</button>
-                                <span className="members-page-status">Trang {safePage}/{pageCount}</span>
-                                <button className="btn btn-secondary btn-sm" disabled={safePage >= pageCount} onClick={() => setCurrentPage(page => Math.min(pageCount, page + 1))}>Sau</button>
-                            </div>
-                        </>
-                    )}
-                    {!loading && filteredMembers.length === 0 && <div style={{ padding: 40, textAlign: 'center', color: 'var(--color-text-muted)' }}>Không tìm thấy thành viên phù hợp.</div>}
-                </div>
             </main>
-            <MemberFormModal open={modalOpen} onClose={() => setModalOpen(false)} onSave={handleCreate} members={members} editingMember={null} />
-            <MemberFormModal open={Boolean(editingMember)} onClose={() => setEditingMember(null)} onSave={handleSave} members={members} editingMember={editingMember} />
-            <MemberViewModal 
-                open={Boolean(selectedMember)} 
-                onClose={() => setSelectedMember(null)} 
-                member={selectedMember} 
-                showFamily={true} 
-                descendantStats={descendantStats}
-                parents={selectedParents}
-                spouses={selectedSpouses}
-                nodeById={nodeById}
-                onEdit={m => { setEditingMember(m); setSelectedMember(null); }} 
-                hasManagePermission={hasPermission('member_list.edit')} 
-            />
         </div>
     );
 }

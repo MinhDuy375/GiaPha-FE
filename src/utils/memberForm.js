@@ -1,0 +1,31 @@
+// Chuyển dữ liệu thành viên (API camelCase) sang dạng MemberFormModal dùng khi sửa.
+export function toEditingMember(member) {
+  return {
+    ...member,
+    full_name: member.fullName,
+    birth_year: member.birthYear,
+    death_year: member.deathYear,
+    birth_month: member.birthMonth,
+    birth_day: member.birthDay,
+    death_month: member.deathMonth,
+    death_day: member.deathDay,
+    avatar_url: member.avatarUrl,
+    generation: member.generationLevel,
+    occupation: member.occupation,
+    current_residence: member.currentResidence,
+    is_in_law: member.isInLaw,
+    birth_order: member.birthOrder,
+    taboo_name: member.tabooName,
+    courtesy_name: member.courtesyName,
+    other_names: member.otherNames,
+    birth_date_lunar: member.birthDateLunar,
+    birth_lunar_year: member.birthLunarYear,
+    birth_lunar_month: member.birthLunarMonth,
+    birth_lunar_day: member.birthLunarDay,
+    death_date_lunar: member.deathDateLunar,
+    death_lunar_year: member.deathLunarYear,
+    death_lunar_month: member.deathLunarMonth,
+    death_lunar_day: member.deathLunarDay,
+    phone_number: member.phoneNumber,
+  };
+}

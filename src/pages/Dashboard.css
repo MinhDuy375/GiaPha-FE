@@ -1,0 +1,677 @@
+/* ==================================================================
+   DASHBOARD — bản gọn, xem trọn trên 1 màn hình (prefix db-)
+   File này đặt cạnh Dashboard.jsx: src/pages/Dashboard.css
+   ================================================================== */
+.db-page {
+    max-width: 1680px;
+    margin: 0 auto;
+    padding: 14px 24px 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.db-ico {
+    width: 18px;
+    height: 18px;
+    flex: 0 0 auto;
+    display: block;
+}
+
+.db-muted {
+    font-size: .76rem;
+    color: var(--color-text-muted);
+}
+
+.db-nowrap {
+    white-space: nowrap;
+}
+
+/* ---------- HERO (đầu trang: lời chào + giờ, ngày âm/dương) ---------- */
+.db-hero {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 20px;
+    padding: 16px 20px;
+    border: 1px solid var(--color-border);
+    border-top: 3px solid var(--color-primary);
+    border-radius: var(--radius-md);
+    background: var(--color-surface);
+    color: var(--color-text-primary);
+}
+
+.db-hero>.db-ico {
+    display: none;
+}
+
+.db-hero-left {
+    flex: 1;
+    min-width: 0;
+}
+
+.db-hero-eyebrow {
+    font: 600 .8rem var(--font-sans);
+    color: var(--color-primary-dark);
+}
+
+.db-hero-title {
+    margin: 2px 0 2px;
+    font: 700 1.45rem/1.25 var(--font-display);
+}
+
+.db-hero-sub {
+    margin: 0;
+    font-size: .86rem;
+    color: var(--color-text-secondary);
+}
+
+.db-hero-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 10px;
+}
+
+.db-hero-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 12px;
+    border: 1px solid var(--color-border-strong);
+    border-radius: var(--radius-sm);
+    background: var(--color-surface);
+    color: var(--color-text-primary);
+    font: 600 .8rem var(--font-sans);
+    cursor: pointer;
+    transition: border-color .15s, color .15s;
+}
+
+.db-hero-btn:hover {
+    border-color: var(--color-primary);
+    color: var(--color-primary);
+}
+
+.db-hero-right {
+    flex: 0 0 auto;
+    min-width: 220px;
+    padding: 2px 0 2px 20px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 2px;
+    border-left: 1px solid var(--color-border);
+}
+
+.db-hero-time {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font: 700 1.6rem var(--font-sans);
+    font-variant-numeric: tabular-nums;
+    color: var(--color-text-primary);
+}
+
+.db-hero-time .db-ico {
+    color: var(--color-text-muted);
+}
+
+.db-hero-date {
+    font-size: .84rem;
+    text-transform: capitalize;
+    color: var(--color-text-secondary);
+}
+
+.db-hero-lunar {
+    font: 600 .82rem var(--font-sans);
+    color: var(--color-primary-dark);
+}
+
+/* ---------- KPI (gọn: icon + số + nhãn) ---------- */
+.db-kpis {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 12px;
+}
+
+.db-kpi {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 14px;
+    background: var(--color-surface);
+    border: 1px solid var(--color-border);
+    border-radius: 12px;
+    box-shadow: 0 1px 2px rgba(60, 40, 20, .04);
+}
+
+.db-kpi-icon {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.db-kpis .db-kpi-icon {
+    background: none;
+}
+
+.db-kpi-value {
+    font: 800 1.35rem/1.1 var(--font-display);
+    color: var(--color-text-primary);
+}
+
+.db-kpi-label {
+    margin-top: 1px;
+    font: 700 .76rem var(--font-sans);
+    color: var(--color-text-secondary);
+}
+
+.db-tone-red .db-kpi-icon,
+.tone-red {
+    background: var(--color-primary-bg);
+    color: var(--color-primary);
+}
+
+.db-tone-amber .db-kpi-icon,
+.tone-amber {
+    background: var(--color-warning-bg);
+    color: var(--color-warning);
+}
+
+.db-tone-teal .db-kpi-icon,
+.tone-teal {
+    background: var(--color-secondary-bg);
+    color: var(--color-secondary);
+}
+
+.db-tone-green .db-kpi-icon,
+.tone-green {
+    background: var(--color-success-bg);
+    color: var(--color-success);
+}
+
+.db-tone-blue .db-kpi-icon,
+.tone-blue {
+    background: var(--color-info-bg);
+    color: var(--color-info);
+}
+
+/* ---------- LƯỚI + THẺ ---------- */
+.db-grid {
+    display: grid;
+    grid-template-columns: repeat(12, minmax(0, 1fr));
+    gap: 12px;
+}
+
+.db-c4 {
+    grid-column: span 4;
+}
+
+.db-c6 {
+    grid-column: span 6;
+}
+
+.db-avatar-img {
+    object-fit: cover;
+    background: var(--color-surface-alt);
+}
+
+.db-error {
+    padding: 12px 16px;
+    border: 1px solid rgba(239, 68, 68, .3);
+    border-radius: 10px;
+    background: rgba(239, 68, 68, .08);
+    color: var(--color-error);
+    font-size: .88rem;
+}
+
+.db-card {
+    min-width: 0;
+    padding: 12px 16px;
+    background: var(--color-surface);
+    border: 1px solid var(--color-border);
+    border-radius: 12px;
+    box-shadow: 0 1px 2px rgba(60, 40, 20, .04);
+}
+
+.db-card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 8px;
+}
+
+.db-card-title {
+    margin: 0;
+    font: 800 .94rem var(--font-sans);
+    color: var(--color-text-primary);
+}
+
+.db-link {
+    flex: 0 0 auto;
+    border: 0;
+    background: none;
+    color: var(--color-primary);
+    font: 700 .76rem var(--font-sans);
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.db-link:hover {
+    text-decoration: underline;
+}
+
+.db-seg {
+    flex: 0 0 auto;
+    display: inline-flex;
+    padding: 2px;
+    border-radius: 999px;
+    background: var(--color-surface-alt);
+}
+
+.db-seg button {
+    padding: 3px 10px;
+    border: 0;
+    border-radius: 999px;
+    background: none;
+    color: var(--color-text-secondary);
+    font: 700 .72rem var(--font-sans);
+    cursor: pointer;
+}
+
+.db-seg button.is-active {
+    background: var(--color-surface);
+    color: var(--color-primary);
+    box-shadow: 0 1px 3px rgba(60, 40, 20, .15);
+}
+
+/* ---------- CƠ CẤU ---------- */
+.db-donut-row {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+}
+
+.db-donut {
+    position: relative;
+    flex: 0 0 92px;
+    width: 92px;
+    height: 92px;
+}
+
+.db-donut svg {
+    width: 100%;
+    height: 100%;
+}
+
+.db-donut-center {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+}
+
+.db-donut-center strong {
+    font: 800 1rem var(--font-display);
+}
+
+.db-donut-center span {
+    font-size: .62rem;
+    color: var(--color-text-muted);
+}
+
+.db-legend {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    font-size: .84rem;
+    color: var(--color-text-secondary);
+}
+
+.db-legend li {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.db-legend i {
+    width: 10px;
+    height: 10px;
+    border-radius: 3px;
+}
+
+.db-legend b {
+    margin-left: 4px;
+    color: var(--color-text-primary);
+}
+
+.db-gen-title {
+    margin: 10px 0 4px;
+    font: 700 .76rem var(--font-sans);
+    color: var(--color-text-secondary);
+}
+
+/* Biểu đồ cột mini cho 12 thế hệ (thay danh sách dài) */
+.db-gen-bars {
+    height: 92px;
+    display: flex;
+    align-items: stretch;
+    gap: 4px;
+}
+
+.db-gen-col {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    align-items: center;
+    gap: 2px;
+}
+
+.db-gen-bar {
+    width: 100%;
+    max-width: 22px;
+    border-radius: 4px 4px 2px 2px;
+    background: var(--color-primary);
+}
+
+.db-gen-num {
+    font: 700 .6rem var(--font-sans);
+    color: var(--color-text-secondary);
+}
+
+.db-gen-label {
+    font-size: .62rem;
+    color: var(--color-text-muted);
+}
+
+/* ---------- LỊCH MINI ---------- */
+.db-cal-nav {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font: 700 .78rem var(--font-sans);
+    color: var(--color-text-primary);
+}
+
+.db-cal-nav button {
+    width: 24px;
+    height: 24px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid var(--color-border);
+    border-radius: 7px;
+    background: var(--color-surface);
+    color: var(--color-text-secondary);
+    cursor: pointer;
+}
+
+.db-cal-nav button:hover {
+    color: var(--color-primary);
+    border-color: var(--color-primary);
+}
+
+.db-cal-grid {
+    display: grid;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    gap: 2px;
+}
+
+.db-cal-week {
+    margin-bottom: 2px;
+    text-align: center;
+    font: 700 .68rem var(--font-sans);
+    color: var(--color-text-muted);
+}
+
+.db-cal-day {
+    position: relative;
+    height: 34px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    border-radius: 8px;
+    line-height: 1.1;
+}
+
+.db-cal-day b {
+    font: 700 .8rem var(--font-sans);
+    color: var(--color-text-primary);
+}
+
+.db-cal-day small {
+    font-size: .56rem;
+    color: var(--color-text-muted);
+}
+
+.db-cal-day.is-sun b {
+    color: var(--color-error);
+}
+
+.db-cal-day:hover {
+    background: var(--color-surface-alt);
+}
+
+.db-cal-day.is-today {
+    background: var(--color-primary);
+}
+
+.db-cal-day.is-today b,
+.db-cal-day.is-today small {
+    color: #fff;
+}
+
+.db-cal-day.has-event i {
+    position: absolute;
+    top: 3px;
+    right: 5px;
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: var(--color-accent);
+}
+
+.db-cal-day.is-today.has-event i {
+    background: #fff;
+}
+
+/* ---------- DANH SÁCH ---------- */
+.db-list {
+    display: flex;
+    flex-direction: column;
+}
+
+.db-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 7px 0;
+    border-bottom: 1px dashed var(--color-border);
+}
+
+.db-item:first-child {
+    padding-top: 0;
+}
+
+.db-item:last-child {
+    border-bottom: 0;
+    padding-bottom: 0;
+}
+
+.db-item-body {
+    flex: 1;
+    min-width: 0;
+}
+
+.db-item-title {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font: 700 .84rem var(--font-sans);
+    color: var(--color-text-primary);
+}
+
+.db-item-sub {
+    margin-top: 1px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: .72rem;
+    color: var(--color-text-muted);
+}
+
+.db-item-side {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    font-size: .68rem;
+    color: var(--color-text-muted);
+}
+
+.db-item-side b {
+    font: 800 .82rem var(--font-sans);
+    color: var(--color-text-primary);
+}
+
+.db-date-box {
+    flex: 0 0 40px;
+    height: 42px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    border-radius: 10px;
+    background: var(--color-primary-bg);
+    color: var(--color-primary);
+}
+
+.db-date-box b {
+    font: 800 1rem/1.1 var(--font-sans);
+}
+
+.db-date-box span {
+    font: 700 .58rem var(--font-sans);
+    text-transform: uppercase;
+}
+
+.db-pill {
+    flex: 0 0 auto;
+    padding: 3px 9px;
+    border-radius: 999px;
+    background: var(--color-surface-alt);
+    color: var(--color-text-secondary);
+    font: 700 .68rem var(--font-sans);
+    white-space: nowrap;
+}
+
+.db-pill.is-hot {
+    background: var(--color-primary);
+    color: #fff;
+}
+
+.db-round {
+    flex: 0 0 32px;
+    width: 32px;
+    height: 32px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 50%;
+}
+
+.db-avatar {
+    flex: 0 0 32px;
+    width: 32px;
+    height: 32px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 50%;
+    background: var(--color-primary-bg);
+    color: var(--color-primary-dark);
+    font: 800 .82rem var(--font-sans);
+}
+
+.db-empty {
+    padding: 18px 0;
+    text-align: center;
+    font-size: .82rem;
+    color: var(--color-text-muted);
+}
+
+/* ---------- PHÊ DUYỆT ---------- */
+.db-request-actions {
+    display: flex;
+    gap: 5px;
+}
+
+.db-icon-btn {
+    width: 28px;
+    height: 28px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: 0;
+    border-radius: 8px;
+    cursor: pointer;
+    transition: filter .12s;
+}
+
+.db-icon-btn:hover {
+    filter: brightness(.95);
+}
+
+.db-icon-btn.is-ok {
+    background: var(--color-success-bg);
+    color: var(--color-success);
+}
+
+.db-icon-btn.is-no {
+    background: var(--color-error-bg);
+    color: var(--color-error);
+}
+
+/* ---------- RESPONSIVE ---------- */
+@media (max-width: 1100px) {
+    .db-c4 {
+        grid-column: span 6;
+    }
+
+    .db-kpis {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+@media (max-width: 760px) {
+    .db-page {
+        padding: 12px 12px 28px;
+    }
+
+    .db-hero {
+        flex-direction: column;
+        align-items: stretch;
+    }
+
+    .db-hero-right {
+        min-width: 0;
+    }
+
+    .db-c4,
+    .db-c6 {
+        grid-column: span 12;
+    }
+
+    .db-kpis {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}

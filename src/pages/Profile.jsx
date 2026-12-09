@@ -1,218 +1,264 @@
-import React, { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useAuth } from '../contexts/AuthContext';
+import { useFamilyTree } from '../contexts/FamilyTreeContext';
 import userService from '../services/userService';
 import authService from '../services/authService';
+import { assetUrl } from '../services/api';
+import { Alert, Badge, Button, Icon, Select, Tabs, TextField, ThemePicker, useFeedback } from '../components/ui';
 import Navbar from '../components/Navbar';
+import { PasswordTextField, PasswordStrength, PasswordMatchHint } from '../components/PasswordInputs';
+import { PASSWORD_RULE_TEXT, validatePassword } from '../utils/passwordRules';
+import { useMasterOptions } from '../utils/masterOptions';
+
+const AVATAR_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
+const AVATAR_MAX_BYTES = 5 * 1024 * 1024;
+const EMPTY_PASSWORDS = { oldPassword: '', newPassword: '', confirmPassword: '' };
+
+// Giá trị form lấy từ dữ liệu user (gender dạng chuỗi cho thẻ <select>)
+const toProfileForm = (u) => ({
+  fullName: u?.fullName || '',
+  phoneNumber: u?.phoneNumber || '',
+  gender: u?.gender === null || u?.gender === undefined ? '' : String(u.gender),
+});
+
 
 export default function Profile() {
-  const { user } = useAuth();
+  const { user, updateUser } = useAuth();
+  const genderOptions = useMasterOptions('GENDER');
+  const GENDER_OPTIONS = [{ value: '', label: 'Chưa chọn' }, ...genderOptions.map(option => ({ value: option.dataValue, label: option.name }))];
+  const { role, currentTreeName } = useFamilyTree();
+  const { toast, confirm } = useFeedback();
+  const fileInputRef = useRef(null);
 
-  const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [uploading, setUploading] = useState(false);
   const [error, setError] = useState('');
-  const [toast, setToast] = useState(null);
   const [activeTab, setActiveTab] = useState('profile');
+  const [activeTreeCount, setActiveTreeCount] = useState(null);
 
-  // Profile Form
-  const [fullName, setFullName] = useState(user?.fullName || '');
+  // Thông tin chung: savedProfile là giá trị đã lưu, profileForm là giá trị đang sửa
+  const [savedProfile, setSavedProfile] = useState(() => toProfileForm(user));
+  const [profileForm, setProfileForm] = useState(() => toProfileForm(user));
+  const [passwords, setPasswords] = useState(EMPTY_PASSWORDS);
 
-  // Password Form
-  const [oldPassword, setOldPassword] = useState('');
-  const [newPassword, setNewPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
+  const profileDirty = profileForm.fullName.trim() !== savedProfile.fullName.trim()
+    || profileForm.phoneNumber.trim() !== savedProfile.phoneNumber.trim()
+    || profileForm.gender !== savedProfile.gender;
+  const fullNameEmpty = !profileForm.fullName.trim();
+  const passwordDirty = Object.values(passwords).some(Boolean);
+  const passwordRuleError = passwords.newPassword ? validatePassword(passwords.newPassword) : null;
+  const passwordMismatch = !!passwords.confirmPassword && passwords.newPassword !== passwords.confirmPassword;
+  const canChangePassword = passwords.oldPassword && passwords.newPassword && passwords.confirmPassword
+    && !passwordRuleError && !passwordMismatch;
+  const hasUnsaved = activeTab === 'profile' ? profileDirty : passwordDirty;
 
-  const showToast = (msg, type = 'success') => {
-    setToast({ msg, type });
-    setTimeout(() => setToast(null), 3000);
+  const showToast = (msg, type = 'success') => (type === 'error' ? toast.error(msg) : toast.success(msg));
+
+  // Lấy hồ sơ mới nhất từ server (SĐT, giới tính, ảnh, số dòng họ)
+  useEffect(() => {
+    userService.getCurrentUser().then(profile => {
+      setActiveTreeCount(profile.activeTreeCount ?? null);
+      const next = toProfileForm(profile);
+      setSavedProfile(next);
+      setProfileForm(next);
+      updateUser({ fullName: profile.fullName, phoneNumber: profile.phoneNumber, gender: profile.gender, avatarUrl: profile.avatarUrl });
+    }).catch(() => { });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Cảnh báo khi đóng / tải lại trang lúc đang nhập dở
+  useEffect(() => {
+    if (!hasUnsaved) return undefined;
+    const onBeforeUnload = (e) => { e.preventDefault(); e.returnValue = ''; };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [hasUnsaved]);
+
+  const switchTab = async (tab) => {
+    if (tab === activeTab) return;
+    if (hasUnsaved && !(await confirm({ variant: 'warning', title: 'Bỏ thay đổi chưa lưu?', message: 'Chuyển tab sẽ bỏ các thay đổi bạn vừa nhập.', confirmText: 'Bỏ thay đổi', cancelText: 'Ở lại' }))) return;
+    if (activeTab === 'profile') setProfileForm(savedProfile);
+    else setPasswords(EMPTY_PASSWORDS);
+    setActiveTab(tab);
+    setError('');
   };
+
+  const setProfileField = (field) => (e) => setProfileForm(f => ({ ...f, [field]: e.target.value }));
+  const setPasswordField = (field) => (e) => setPasswords(p => ({ ...p, [field]: e.target.value }));
 
   const handleUpdateProfile = async (e) => {
     e.preventDefault();
-    if (!fullName.trim()) return setError('Họ tên không được để trống.');
+    if (fullNameEmpty) return setError('Họ tên không được để trống.');
+    if (!profileDirty) return;
 
-    setLoading(true);
+    setSaving(true);
     setError('');
     try {
-      const res = await userService.updateProfile(fullName);
-
-      // Update local storage user (we can just merge)
-      const updatedUser = { ...user, fullName: res.user.fullName };
-      localStorage.setItem('user', JSON.stringify(updatedUser));
-
-      showToast('Cập nhật hồ sơ thành công!');
-      // Force reload or auth context update to reflect in navbar immediately
-      // A quick hack is to reload window, or better to expose a `setUser` in AuthContext
-      // Since we don't have setUser in AuthContext right now, we can just update local state
-      // but to reflect in Navbar it needs context update. Let's just reload for simplicity
-      // or we can just window.location.reload();
-      setTimeout(() => window.location.reload(), 1000);
+      const res = await userService.updateProfile({
+        fullName: profileForm.fullName.trim(),
+        phoneNumber: profileForm.phoneNumber.trim() || null,
+        gender: profileForm.gender === '' ? null : Number(profileForm.gender),
+      });
+      const next = toProfileForm(res.user);
+      setSavedProfile(next);
+      setProfileForm(next);
+      updateUser({ fullName: res.user.fullName, phoneNumber: res.user.phoneNumber, gender: res.user.gender });
+      showToast('Cập nhật hồ sơ thành công.');
     } catch (err) {
       setError(err.response?.data?.message || 'Có lỗi xảy ra khi cập nhật.');
     } finally {
-      setLoading(false);
+      setSaving(false);
     }
   };
 
   const handleChangePassword = async (e) => {
     e.preventDefault();
-    if (newPassword !== confirmPassword) {
-      return setError('Mật khẩu xác nhận không khớp.');
-    }
+    if (passwordRuleError) return setError(passwordRuleError);
+    if (passwordMismatch) return setError('Mật khẩu xác nhận không khớp.');
 
-    setLoading(true);
+    setSaving(true);
     setError('');
     try {
-      await authService.changePassword(oldPassword, newPassword);
+      await authService.changePassword(passwords.oldPassword, passwords.newPassword);
       showToast('Đổi mật khẩu thành công! Bạn có thể dùng mật khẩu mới từ lần đăng nhập sau.');
-      setOldPassword('');
-      setNewPassword('');
-      setConfirmPassword('');
+      setPasswords(EMPTY_PASSWORDS);
     } catch (err) {
       setError(err.response?.data?.message || 'Đổi mật khẩu thất bại.');
     } finally {
-      setLoading(false);
+      setSaving(false);
     }
   };
 
+  const handleAvatarChange = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!AVATAR_TYPES.includes(file.type)) return showToast('Chỉ hỗ trợ ảnh JPG, PNG hoặc WEBP.', 'error');
+    if (file.size > AVATAR_MAX_BYTES) return showToast('Ảnh tối đa 5MB.', 'error');
+
+    setUploading(true);
+    try {
+      const res = await userService.uploadAvatar(file);
+      updateUser({ avatarUrl: res.avatarUrl });
+      showToast('Đã cập nhật ảnh đại diện.');
+    } catch (err) {
+      showToast(err.response?.data?.message || 'Tải ảnh thất bại.', 'error');
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const displayName = user?.fullName || user?.username || '';
+  const avatarSrc = assetUrl(user?.avatarUrl);
+  const isSystemAdmin = user?.systemRole === 'system_admin';
+
   return (
     <div className="page">
-      {toast && (
-        <div style={{
-          position: 'fixed', top: 20, right: 20, zIndex: 9999,
-          padding: '12px 20px', borderRadius: 10,
-          background: toast.type === 'error' ? '#ef4444' : toast.type === 'info' ? '#3b82f6' : '#22c55e',
-          color: '#fff', fontWeight: 600, fontSize: '0.9rem',
-          boxShadow: '0 8px 24px rgba(0,0,0,0.3)',
-          animation: 'slideIn 0.2s ease',
-        }}>
-          {toast.msg}
-        </div>
-      )}
-
       <Navbar />
 
-      <main className="page-content" style={{ maxWidth: 800, margin: '0 auto', paddingTop: 40 }}>
+      <main className="page-content profile-page">
 
-        <div style={{ marginBottom: 32, display: 'flex', alignItems: 'center', gap: 24 }}>
-          <div style={{
-            width: 80, height: 80, borderRadius: 20,
-            background: 'var(--color-primary)', color: '#fff',
-            display: 'flex', alignItems: 'center', justifyContent: 'center',
-            fontSize: '2.5rem', fontWeight: 700,
-            boxShadow: '0 10px 25px rgba(var(--color-primary-rgb, 180,80,30), 0.3)'
-          }}>
-            {(user?.fullName || user?.username)?.charAt(0).toUpperCase()}
+        <header className="profile-header">
+          <div className="profile-avatar-wrap">
+            <div className="profile-avatar">
+              {avatarSrc
+                ? <img src={avatarSrc} alt={`Ảnh đại diện của ${displayName}`} />
+                : <span aria-hidden="true">{displayName.charAt(0).toUpperCase()}</span>}
+              {uploading && <span className="profile-avatar-loading" aria-label="Đang tải ảnh..." />}
+            </div>
+            <button
+              type="button"
+              className="profile-avatar-btn"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={uploading}
+              title="Đổi ảnh đại diện (JPG, PNG, WEBP · tối đa 5MB)"
+              aria-label="Đổi ảnh đại diện"
+            >
+              <Icon name="camera" size={16} />
+            </button>
+            <input ref={fileInputRef} type="file" accept={AVATAR_TYPES.join(',')} hidden onChange={handleAvatarChange} />
           </div>
-          <div>
-            <h1 style={{ fontFamily: 'var(--font-display)', fontSize: '2rem', fontWeight: 800, color: 'var(--color-text-primary)', marginBottom: 4 }}>
-              Hồ sơ cá nhân
-            </h1>
-            <p style={{ color: 'var(--color-text-muted)' }}>{user?.email}</p>
+          <div className="profile-header-info">
+            <h1 className="profile-title">{displayName || 'Hồ sơ cá nhân'}</h1>
+            <p className="profile-email">{user?.email}</p>
+            <div className="profile-badges" style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+              {isSystemAdmin && <Badge color="primary" variant="solid" icon={<Icon name="shield" />}>Quản trị viên hệ thống</Badge>}
+              {role && currentTreeName && <Badge color="primary" shape="rounded">{role} · Dòng họ {currentTreeName}</Badge>}
+              {activeTreeCount !== null && (
+                <Badge color="neutral" shape="rounded">{activeTreeCount > 0 ? `Đang tham gia ${activeTreeCount} dòng họ` : 'Chưa tham gia dòng họ nào'}</Badge>
+              )}
+            </div>
           </div>
-        </div>
+        </header>
 
-        {error && (
-          <div style={{ background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.3)', borderRadius: 10, padding: '14px 18px', marginBottom: 20, color: '#ef4444' }}>
-            {error}
-          </div>
-        )}
+        {error && <Alert variant="error" style={{ marginBottom: 16 }} onClose={() => setError('')}>{error}</Alert>}
 
-        <div className="profile-tabs" role="tablist" aria-label="Thông tin cá nhân">
-          <button type="button" role="tab" aria-selected={activeTab === 'profile'} className={`profile-tab ${activeTab === 'profile' ? 'profile-tab-active' : ''}`} onClick={() => { setActiveTab('profile'); setError(''); }}>
-            Thông tin cá nhân
-          </button>
-          <button type="button" role="tab" aria-selected={activeTab === 'password'} className={`profile-tab ${activeTab === 'password' ? 'profile-tab-active' : ''}`} onClick={() => { setActiveTab('password'); setError(''); }}>
-            Đổi mật khẩu
-          </button>
-        </div>
+        <Tabs
+          value={activeTab}
+          onChange={switchTab}
+          aria-label="Thông tin cá nhân"
+          items={[
+            { value: 'profile', label: activeTab === 'profile' && profileDirty ? 'Thông tin cá nhân •' : 'Thông tin cá nhân', icon: <Icon name="user" /> },
+            { value: 'password', label: 'Đổi mật khẩu', icon: <Icon name="lock" /> },
+            { value: 'appearance', label: 'Giao diện', icon: <Icon name="palette" /> },
+          ]}
+        />
 
-        <div className="profile-tab-panel" role="tabpanel">
-          {activeTab === 'profile' ? <div className="card profile-card">
-            <h2 style={{ fontSize: '1.1rem', fontWeight: 700, marginBottom: 20, paddingBottom: 12, borderBottom: '1px solid var(--color-border)' }}>Thông tin chung</h2>
-            <form onSubmit={handleUpdateProfile}>
-              <div className="form-group">
-                <label className="form-label">Họ và tên hiển thị</label>
-                <div className="form-input-wrapper">
-                  <svg className="form-input-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" /><circle cx="12" cy="7" r="4" /></svg>
-                  <input
-                    type="text"
-                    className="form-input"
-                    value={fullName}
-                    onChange={(e) => setFullName(e.target.value)}
-                    placeholder="Nhập họ và tên..."
-                  />
+        <div className="profile-tab-panel" role="tabpanel" style={{ marginTop: 16 }}>
+          {activeTab === 'appearance' ? (
+            <div className="card profile-card">
+              <h2 className="profile-card-title">Bảng màu giao diện</h2>
+              <p className="profile-card-hint">Áp dụng ngay và được lưu theo tài khoản, dùng chung trên mọi thiết bị bạn đăng nhập.</p>
+              <ThemePicker />
+            </div>
+          ) : activeTab === 'profile' ? (
+            <div className="card profile-card">
+              <h2 className="profile-card-title">Thông tin chung</h2>
+              <form onSubmit={handleUpdateProfile} noValidate className="ui-stack">
+                <TextField
+                  label="Họ và tên hiển thị"
+                  required
+                  icon={<Icon name="user" />}
+                  value={profileForm.fullName}
+                  onChange={setProfileField('fullName')}
+                  placeholder="Nhập họ và tên..."
+                  maxLength={150}
+                  error={fullNameEmpty ? 'Họ và tên không được để trống.' : undefined}
+                />
+                <div className="ui-form-grid">
+                  <TextField label="Số điện thoại" type="tel" inputMode="tel" icon={<Icon name="phone" />} value={profileForm.phoneNumber} onChange={setProfileField('phoneNumber')} placeholder="VD: 0912 345 678" maxLength={20} autoComplete="tel" />
+                  <Select label="Giới tính" clearable placeholder="Chưa chọn" options={GENDER_OPTIONS.filter(o => o.value !== '')} value={profileForm.gender} onChange={value => setProfileForm(f => ({ ...f, gender: value === '' || value == null ? '' : String(value) }))} />
                 </div>
-              </div>
-              <div className="form-group">
-                <label className="form-label">Tên đăng nhập / Email</label>
-                <div className="form-input-wrapper">
-                  <svg className="form-input-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z" /><polyline points="22,6 12,13 2,6" /></svg>
-                  <input
-                    type="text"
-                    className="form-input"
-                    value={user?.username || user?.email}
-                    disabled
-                    style={{ background: 'var(--color-surface-2)', color: 'var(--color-text-muted)' }}
-                  />
+                <TextField label="Tên đăng nhập / Email" icon={<Icon name="mail" />} value={user?.username || user?.email || ''} disabled helperText="Tên đăng nhập không thể thay đổi." />
+                <div className="profile-actions">
+                  <Button type="submit" icon={<Icon name="save" />} loading={saving} disabled={!profileDirty || fullNameEmpty}>Lưu thay đổi</Button>
+                  {profileDirty && <Button variant="text" color="neutral" onClick={() => { setProfileForm(savedProfile); setError(''); }} disabled={saving}>Hoàn tác</Button>}
+                  {!profileDirty && !fullNameEmpty && <span className="ui-muted" style={{ fontSize: '.85rem' }}>Chưa có thay đổi nào.</span>}
                 </div>
-                <div className="form-helper">Tên đăng nhập không thể thay đổi.</div>
-              </div>
-
-              <button type="submit" className="btn btn-primary" disabled={loading} id="btn-update-profile">
-                {loading ? 'Đang lưu...' : 'Lưu thay đổi'}
-              </button>
-            </form>
-          </div> : <div className="card profile-card">
-
-          {/* Đổi mật khẩu */}
-            <h2 style={{ fontSize: '1.1rem', fontWeight: 700, marginBottom: 20, paddingBottom: 12, borderBottom: '1px solid var(--color-border)' }}>Đổi mật khẩu</h2>
-            <form onSubmit={handleChangePassword}>
-              <div className="form-group">
-                <label className="form-label">Mật khẩu hiện tại</label>
-                <div className="form-input-wrapper">
-                  <svg className="form-input-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2" /><path d="M7 11V7a5 5 0 0 1 10 0v4" /></svg>
-                  <input
-                    type="password"
-                    className="form-input"
-                    value={oldPassword}
-                    onChange={(e) => setOldPassword(e.target.value)}
-                    required
-                  />
-                </div>
-              </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16, marginBottom: 20 }}>
-                <div className="form-group">
-                  <label className="form-label">Mật khẩu mới</label>
-                  <div className="form-input-wrapper">
-                    <svg className="form-input-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4" /></svg>
-                    <input
-                      type="password"
-                      className="form-input"
-                      value={newPassword}
-                      onChange={(e) => setNewPassword(e.target.value)}
-                      required
-                    />
+              </form>
+            </div>
+          ) : (
+            <div className="card profile-card">
+              <h2 className="profile-card-title">Đổi mật khẩu</h2>
+              <form onSubmit={handleChangePassword} noValidate className="ui-stack">
+                <PasswordTextField label="Mật khẩu hiện tại" required value={passwords.oldPassword} onChange={setPasswordField('oldPassword')} placeholder="Nhập mật khẩu hiện tại" autoComplete="current-password" />
+                <div className="ui-form-grid">
+                  <div>
+                    <PasswordTextField label="Mật khẩu mới" required value={passwords.newPassword} onChange={setPasswordField('newPassword')} placeholder="Nhập mật khẩu mới" autoComplete="new-password" helperText={passwords.newPassword ? undefined : PASSWORD_RULE_TEXT} />
+                    {passwords.newPassword && <PasswordStrength password={passwords.newPassword} />}
+                  </div>
+                  <div>
+                    <PasswordTextField label="Xác nhận mật khẩu mới" required value={passwords.confirmPassword} onChange={setPasswordField('confirmPassword')} placeholder="Nhập lại mật khẩu mới" autoComplete="new-password" />
+                    <PasswordMatchHint id="pw-match" password={passwords.newPassword} confirm={passwords.confirmPassword} />
                   </div>
                 </div>
-                <div className="form-group">
-                  <label className="form-label">Xác nhận mật khẩu mới</label>
-                  <div className="form-input-wrapper">
-                    <svg className="form-input-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12" /></svg>
-                    <input
-                      type="password"
-                      className="form-input"
-                      value={confirmPassword}
-                      onChange={(e) => setConfirmPassword(e.target.value)}
-                      required
-                    />
-                  </div>
+                <div className="profile-actions">
+                  <Button type="submit" icon={<Icon name="lock" />} loading={saving} disabled={!canChangePassword}>Đổi mật khẩu</Button>
+                  {passwordDirty && <Button variant="text" color="neutral" onClick={() => setPasswords(EMPTY_PASSWORDS)} disabled={saving}>Xóa nhập</Button>}
                 </div>
-              </div>
-
-              <button type="submit" className="btn btn-secondary" disabled={loading} id="btn-change-pwd">
-                {loading ? 'Đang lưu...' : 'Đổi mật khẩu'}
-              </button>
-            </form>
-          </div>}
+              </form>
+            </div>
+          )}
         </div>
 
       </main>
