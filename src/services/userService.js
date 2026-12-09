@@ -7,9 +7,25 @@ const userService = {
     return res.data;
   },
 
-  // Cập nhật thông tin cá nhân (FullName)
-  updateProfile: async (fullName) => {
-    const res = await api.put('/user/me', { fullName });
+  // Cập nhật thông tin cá nhân: { fullName, phoneNumber, gender }
+  updateProfile: async (data) => {
+    const res = await api.put('/user/me', data);
+    return res.data;
+  },
+
+  // Lưu tùy chọn giao diện của tài khoản: { theme }
+  updatePreferences: async (data) => {
+    const res = await api.put('/user/me/preferences', data);
+    return res.data;
+  },
+
+  // Tải ảnh đại diện tài khoản
+  uploadAvatar: async (file) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    const res = await api.post('/user/me/avatar', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' }
+    });
     return res.data;
   },
 

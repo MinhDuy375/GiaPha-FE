@@ -1,0 +1,8 @@
+/* UTM ThuPhap Thien An (thienminhdesign) - Public Domain, có đủ dấu tiếng Việt. Nguồn: https://www.fontspace.com/utm-thuphap-thien-an-font-f22678 */
+@font-face {
+  font-family: 'Thien An';
+  src: url('/fonts/UTM-ThuPhap-ThienAn.ttf') format('truetype');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}

@@ -9,8 +9,8 @@ export const AuthProvider = ({ children }) => {
 
   useEffect(() => {
     const checkTokens = () => {
-      const token = localStorage.getItem('accessToken');
-      const refresh = localStorage.getItem('refreshToken');
+      const token = authService.getStoredItem('accessToken');
+      const refresh = authService.getStoredItem('refreshToken');
       if (!token) return false;
       
       const parseJwt = (t) => {
@@ -42,10 +42,10 @@ export const AuthProvider = ({ children }) => {
     setLoading(false);
   }, []);
 
-  const login = async (emailOrUsername, password) => {
+  const login = async (emailOrUsername, password, rememberLogin = true) => {
     setLoading(true);
     try {
-      const data = await authService.login(emailOrUsername, password);
+      const data = await authService.login(emailOrUsername, password, rememberLogin);
       setUser(data.user);
       return data;
     } finally {
@@ -67,10 +67,19 @@ export const AuthProvider = ({ children }) => {
     const currentUser = authService.getCurrentUser();
     if (currentUser) {
       const updatedUser = { ...currentUser, mustChangePassword: false };
-      localStorage.setItem('user', JSON.stringify(updatedUser));
+      authService.setStoredItem('user', JSON.stringify(updatedUser));
       setUser(updatedUser);
     }
     return result;
+  };
+
+  // Gộp thông tin mới vào user hiện tại (state + storage) để Navbar cập nhật ngay
+  const updateUser = (changes) => {
+    const currentUser = authService.getCurrentUser() || {};
+    const updatedUser = { ...currentUser, ...changes };
+    authService.setStoredItem('user', JSON.stringify(updatedUser));
+    setUser(updatedUser);
+    return updatedUser;
   };
 
   const logout = () => {
@@ -86,6 +95,7 @@ export const AuthProvider = ({ children }) => {
     register,
     forgotPassword,
     changePassword,
+    updateUser,
     logout
   };
 

@@ -1,16 +1,18 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import Navbar from '../components/Navbar';
 import memberService from '../services/memberService';
-import RecursiveTree from '../components/RecursiveTree';
+import { toMemberOptions } from '../utils/memberOptions';
+import { Alert, Badge, Button, EmptyState, Icon, PageHeader, Select, Spinner } from '../components/ui';
+import KinshipReferenceModal from '../components/KinshipReferenceModal';
 
 export default function Kinship() {
     const [treeData, setTreeData] = useState({ members: [], relationships: [] });
     const [fromId, setFromId] = useState('');
     const [toId, setToId] = useState('');
-    const [result, setResult] = useState(null);
-    const [pathNodes, setPathNodes] = useState([]);
+    const [lookupState, setLookupState] = useState({ key: '', result: null, error: '' });
     const [loading, setLoading] = useState(true);
-    const [error, setError] = useState('');
+    const [treeError, setTreeError] = useState('');
+    const [showReference, setShowReference] = useState(false);
 
     useEffect(() => {
         memberService.getTreeData()
@@ -21,154 +23,99 @@ export default function Kinship() {
                 };
                 setTreeData(normalized);
             })
-            .catch(() => setError('Không thể tải dữ liệu gia phả.'))
+            .catch(() => setTreeError('Không thể tải dữ liệu gia phả.'))
             .finally(() => setLoading(false));
     }, []);
 
-    const lookup = async () => {
-        if (!fromId || !toId || fromId === toId) return;
-        setError(''); setResult(null); setPathNodes([]);
-        try {
-            const res = await memberService.getKinship(fromId, toId);
-            setResult(res);
+    useEffect(() => {
+        let isCurrentLookup = true;
+        if (!fromId || !toId) return () => { isCurrentLookup = false; };
 
-            // BFS để tìm đường đi ngắn nhất trong cây quan hệ
-            const adj = new Map();
-            for (const member of treeData.members) adj.set(member.id, new Set());
-            for (const rel of treeData.relationships) {
-                if (adj.has(rel.person_a) && adj.has(rel.person_b)) {
-                    adj.get(rel.person_a).add(rel.person_b);
-                    adj.get(rel.person_b).add(rel.person_a);
+        const key = `${fromId}:${toId}`;
+        memberService.getKinship(fromId, toId)
+            .then(res => {
+                if (isCurrentLookup) setLookupState({ key, result: res, error: '' });
+            })
+            .catch(exception => {
+                if (isCurrentLookup) {
+                    setLookupState({
+                        key,
+                        result: null,
+                        error: exception.response?.data?.message || 'Không thể tra cứu danh xưng.'
+                    });
                 }
-            }
+            });
 
-            const queue = [[fromId]];
-            const visited = new Set([fromId]);
-            let pathIds = [];
-            while (queue.length > 0) {
-                const path = queue.shift();
-                const current = path[path.length - 1];
-                if (current === toId) {
-                    pathIds = path;
-                    break;
-                }
-                if (adj.has(current)) {
-                    for (const neighbor of adj.get(current)) {
-                        if (!visited.has(neighbor)) {
-                            visited.add(neighbor);
-                            queue.push([...path, neighbor]);
-                        }
-                    }
-                }
-            }
+        return () => { isCurrentLookup = false; };
+    }, [fromId, toId]);
 
-            if (pathIds.length > 0) {
-                const pNodes = pathIds.map(id => treeData.members.find(m => m.id === id)).filter(Boolean);
-                setPathNodes(pNodes);
-            }
-        } catch (exception) {
-            setError(exception.response?.data?.message || 'Không thể tra cứu danh xưng.');
-        }
-    };
+    const activeLookupKey = fromId && toId ? `${fromId}:${toId}` : '';
+    const result = lookupState.key === activeLookupKey ? lookupState.result : null;
+    const error = lookupState.key === activeLookupKey ? lookupState.error : '';
+    const lookingUp = Boolean(activeLookupKey) && lookupState.key !== activeLookupKey;
+    const sameMember = Boolean(fromId) && String(fromId) === String(toId);
 
-    const nameOf = id => treeData.members.find(m => m.id === id)?.full_name
-        || treeData.members.find(m => m.id === id)?.fullName || '';
-
-    useEffect(() => { lookup(); }, [fromId, toId]);
-
-    // Lọc relationships chỉ dành cho các node trong path
-    const pathRelationships = treeData.relationships.filter(r =>
-        pathNodes.some(n => n.id === r.person_a) &&
-        pathNodes.some(n => n.id === r.person_b)
-    );
+    // Dữ liệu cây có thể trả về full_name hoặc fullName.
+    const members = useMemo(() => treeData.members.map(member => ({ ...member, fullName: member.fullName || member.full_name })), [treeData.members]);
+    const nameOf = id => members.find(member => member.id === id)?.fullName || '';
+    const swap = () => { setFromId(toId); setToId(fromId); };
 
     return (
-        <div className="page" style={{ height: '100vh', display: 'flex', flexDirection: 'column' }}>
+        <div className="page">
             <Navbar />
-            <main className="page-content" style={{ flex: 1, display: 'flex', flexDirection: 'column', paddingBottom: 0 }}>
-                <div className="section-header">
-                    <h1 className="section-title">Tra cứu danh xưng</h1>
-                    <p className="section-sub">Chọn hai thành viên để xem cách xưng hô và liên kết trong dòng tộc.</p>
-                </div>
+            <main className="page-content">
+                <PageHeader
+                    title="Tra cứu danh xưng"
+                    actions={<Button variant="outline" color="neutral" icon={<Icon name="book" />} onClick={() => setShowReference(true)}>Bảng danh xưng tham khảo</Button>}
+                />
+                <KinshipReferenceModal open={showReference} onClose={() => setShowReference(false)} />
 
-                <div className="card" style={{ padding: 24, maxWidth: 900, width: '100%', margin: '0 auto 20px', flexShrink: 0 }}>
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr auto 1fr', gap: 16, alignItems: 'end' }}>
-                        <label>Người A
-                            <select className="input" value={fromId} onChange={e => setFromId(e.target.value)} disabled={loading}>
-                                <option value="">Chọn thành viên</option>
-                                {treeData.members.map(member => <option key={member.id} value={member.id}>{member.fullName || member.full_name}</option>)}
-                            </select>
-                        </label>
-                        <div style={{ fontSize: '1.5rem', color: 'var(--color-primary)', textAlign: 'center', paddingBottom: 8 }}>⇄</div>
-                        <label>Người B
-                            <select className="input" value={toId} onChange={e => setToId(e.target.value)} disabled={loading}>
-                                <option value="">Chọn thành viên</option>
-                                {treeData.members.map(member => <option key={member.id} value={member.id}>{member.fullName || member.full_name}</option>)}
-                            </select>
-                        </label>
+                <div className="card" style={{ padding: 24, maxWidth: 900, width: '100%', margin: '0 auto 20px' }}>
+                    <div className="kinship-pickers">
+                        <Select label="Người A" searchable clearable placeholder="Chọn thành viên" options={toMemberOptions(members)} value={fromId} onChange={setFromId} disabled={loading} loading={loading} />
+                        <Button variant="soft" iconOnly icon={<Icon name="switch" />} title="Đổi chiều A ⇄ B" onClick={swap} disabled={!fromId && !toId} className="kinship-swap" />
+                        <Select label="Người B" searchable clearable placeholder="Chọn thành viên" options={toMemberOptions(members, { disabled: [fromId] })} value={toId} onChange={setToId} disabled={loading} loading={loading} />
                     </div>
-                    {loading && <div style={{ marginTop: 14, color: 'var(--color-text-muted)', textAlign: 'center' }}>Đang tải...</div>}
                 </div>
 
-                {error && <div className="alert alert-error" style={{ maxWidth: 900, margin: '0 auto 20px', flexShrink: 0 }}>{error}</div>}
+                <div style={{ maxWidth: 900, margin: '0 auto' }}>
+                    {treeError && <Alert variant="error" style={{ marginBottom: 20 }}>{treeError}</Alert>}
+                    {error && <Alert variant="warning" title="Không tra cứu được" style={{ marginBottom: 20 }}>{error}</Alert>}
+                    {sameMember && <Alert variant="info" style={{ marginBottom: 20 }}>Hãy chọn hai người khác nhau.</Alert>}
 
-                {result && (
-                    <div className="card" style={{ maxWidth: 900, width: '100%', margin: '0 auto', padding: 28, flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-                        <div style={{ textAlign: 'center', fontSize: '1.15rem', fontWeight: 800, color: 'var(--color-primary)', marginBottom: 22, flexShrink: 0 }}>
-                            {result.description}
-                        </div>
+                    {!activeLookupKey && !loading && !treeError && (
+                        <div className="card"><EmptyState icon={<Icon name="users" size={28} />} title="Chọn hai thành viên" description="Kết quả xưng hô hai chiều và đường quan hệ sẽ hiện ở đây." /></div>
+                    )}
+                    {lookingUp && !sameMember && <div className="card" style={{ padding: 40, display: 'flex', justifyContent: 'center', color: 'var(--color-primary)' }}><Spinner size="lg" label="Đang tra cứu" /></div>}
 
-                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16, flexShrink: 0 }}>
-                            <div style={{ padding: 18, background: 'var(--color-surface-2)', borderRadius: 10 }}>
-                                <div style={{ color: 'var(--color-text-muted)', fontSize: '.75rem', textTransform: 'uppercase' }}>
-                                    {nameOf(fromId)} gọi {nameOf(toId)} là
-                                </div>
-                                <strong style={{ display: 'block', fontSize: '1.4rem', marginTop: 8 }}>{result.aCallsB}</strong>
+                    {result && (
+                        <div className="card" style={{ padding: 28 }}>
+                            <div style={{ textAlign: 'center', fontFamily: 'var(--font-display)', fontSize: '1.2rem', fontWeight: 700, color: 'var(--color-primary)', marginBottom: 22 }}>
+                                {result.description}
                             </div>
-                            <div style={{ padding: 18, background: 'var(--color-surface-2)', borderRadius: 10 }}>
-                                <div style={{ color: 'var(--color-text-muted)', fontSize: '.75rem', textTransform: 'uppercase' }}>
-                                    {nameOf(toId)} gọi {nameOf(fromId)} là
-                                </div>
-                                <strong style={{ display: 'block', fontSize: '1.4rem', marginTop: 8 }}>{result.bCallsA}</strong>
-                            </div>
-                        </div>
 
-                        {result.pathLabels?.length > 0 && (
-                            <div style={{ marginTop: 22, borderTop: '1px solid var(--color-border)', paddingTop: 16, flexShrink: 0 }}>
-                                {result.pathLabels.map((label, index) => (
-                                    <div key={`label-${index}`} style={{ padding: '6px 0', color: 'var(--color-text-secondary)' }}>
-                                        → {label}
+                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 16 }}>
+                                {[[fromId, toId, result.aCallsB], [toId, fromId, result.bCallsA]].map(([speaker, target, term]) => (
+                                    <div key={speaker} style={{ padding: 18, background: 'var(--color-surface-alt)', border: '1px solid var(--color-border)', borderRadius: 'var(--radius-md)' }}>
+                                        <div className="ui-muted" style={{ fontSize: '.78rem' }}><b style={{ color: 'var(--color-text-secondary)' }}>{nameOf(speaker)}</b> gọi <b style={{ color: 'var(--color-text-secondary)' }}>{nameOf(target)}</b> là</div>
+                                        <strong style={{ display: 'block', fontSize: '1.5rem', marginTop: 8, color: 'var(--color-text-primary)' }}>{term}</strong>
                                     </div>
                                 ))}
                             </div>
-                        )}
 
-                        {/* Cây trực quan thể hiện đường nối từ A đến B */}
-                        {pathNodes.length > 0 && (
-                            <div style={{ marginTop: 32, flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-                                <h3 style={{ fontSize: '1rem', fontWeight: 700, marginBottom: 16, color: 'var(--color-text)', flexShrink: 0 }}>
-                                    Sơ đồ nhánh liên kết:
-                                </h3>
-                                <div style={{
-                                    flex: 1, borderRadius: 12, overflow: 'auto',
-                                    border: '1px solid var(--color-border)', position: 'relative',
-                                    minHeight: 200
-                                }}>
-                                    <RecursiveTree
-                                        members={pathNodes}
-                                        relationships={pathRelationships}
-                                        filters={{ minimalView: false, hideInLaw: false, hideMale: false, hideFemale: false }}
-                                        searchTerm=""
-                                        selectedMember={null}
-                                        onMemberSelect={() => {}}
-                                        staticMode={true}
-                                        highlightNodes={[String(fromId), String(toId)]}
-                                    />
+                            {result.pathLabels?.length > 0 && (
+                                <div style={{ marginTop: 22, borderTop: '1px solid var(--color-border)', paddingTop: 16 }}>
+                                    <h3 style={{ fontSize: '1rem', fontWeight: 700, margin: '0 0 10px', color: 'var(--color-text-primary)' }}>Đường quan hệ</h3>
+                                    <ol className="kinship-path">
+                                        {result.pathLabels.map((label, index) => (
+                                            <li key={`label-${index}`}><Badge size="sm" color="primary" shape="rounded">{index + 1}</Badge><span>{label}</span></li>
+                                        ))}
+                                    </ol>
                                 </div>
-                            </div>
-                        )}
-                    </div>
-                )}
+                            )}
+                        </div>
+                    )}
+                </div>
             </main>
         </div>
     );

@@ -66,7 +66,7 @@ export default function ChatWidget() {
     return () => window.removeEventListener('resize', handleResize);
   }, []);
 
-  if (!user || !currentTreeId) return null;
+  if (!user || !currentTreeId || user.systemRole === 'system_admin') return null;
 
   const clampPosition = (left, top) => {
     const buttonSize = window.innerWidth <= 640 ? 56 : 62;
@@ -191,7 +191,7 @@ export default function ChatWidget() {
               aria-label="Nội dung câu hỏi"
               disabled={sending}
             />
-            <button type="submit" disabled={sending || !draft.trim()} aria-label="Gửi tin nhắn">➤</button>
+            <button type="submit" disabled={sending || !draft.trim()} aria-label="Gửi tin nhắn">Gửi</button>
           </form>
         </section>
       )}

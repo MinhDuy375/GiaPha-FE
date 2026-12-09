@@ -1,36 +1,29 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { openMemberProfile } from '../utils/memberProfileNav';
 import memberService from '../services/memberService';
 import Navbar from '../components/Navbar';
 import { GENDER_COLORS } from '../utils/treeLayout';
 import RecursiveTree from '../components/RecursiveTree';
-import html2canvas from 'html2canvas';
-import jsPDF from 'jspdf';
+import TreePrintPreview from '../components/TreePrintPreview';
+import { exportPdf, exportPng, nextPaint, printTree as printTreeImage } from '../utils/treeExport';
 import { API_ORIGIN } from '../services/api';
 import { useFamilyTree } from '../contexts/FamilyTreeContext';
 import membershipService from '../services/membershipService';
 import relationshipService from '../services/relationshipService';
+import familyTreeService from '../services/familyTreeService';
+import TreeDisplaySettingsPanel from '../components/TreeDisplaySettingsPanel';
+import { DEFAULT_TREE_DISPLAY_SETTINGS, normalizeTreeDisplaySettings } from '../utils/treeDisplaySettings';
+import MemberViewModal from '../components/MemberViewModal';
+import { normalizeText } from '../components/ui/internal/utils';
+import {
+  Alert, Button, Checkbox, DatePicker, FileInput, Icon as UiIcon, ModalShell, Select, Spinner, Switch, TextField, useFeedback,
+} from '../components/ui';
 
-const IconPlus = () => (
-  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-    <line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" />
-  </svg>
-);
 const IconSearch = () => (
   <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
     <circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" />
-  </svg>
-);
-const IconMinus = () => (
-  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
-    <line x1="5" y1="12" x2="19" y2="12" />
-  </svg>
-);
-const IconList = () => (
-  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-    <line x1="8" y1="6" x2="21" y2="6" /><line x1="8" y1="12" x2="21" y2="12" /><line x1="8" y1="18" x2="21" y2="18" />
-    <line x1="3" y1="6" x2="3.01" y2="6" /><line x1="3" y1="12" x2="3.01" y2="12" /><line x1="3" y1="18" x2="3.01" y2="18" />
   </svg>
 );
 const IconFilter = () => (
@@ -41,6 +34,13 @@ const IconFilter = () => (
 const IconTree = () => (
   <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
     <path d="M12 2v8M12 10L8 6M12 10l4-4M12 22V10M12 14l-5 3M12 17l5 3" />
+  </svg>
+);
+const IconViewMode = ({ exit }) => (
+  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+    <path d={exit
+      ? 'M8 3v3a2 2 0 0 1-2 2H3m18 0h-3a2 2 0 0 1-2-2V3m0 18v-3a2 2 0 0 1 2-2h3M3 16h3a2 2 0 0 1 2 2v3'
+      : 'M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3'} />
   </svg>
 );
 const IconChevronDown = () => (
@@ -56,8 +56,10 @@ const IconExport = () => (
   </svg>
 );
 
+const DRAWER_PAGE_SIZE = 40;
+
 /* ─── Member Form Modal ─────────────────────────────────────── */
-export function MemberFormModal({ open, onClose, onSave, members, editingMember }) {
+export function MemberFormModal({ open, onClose, onSave, members, editingMember, initialRelation = null }) {
   const [form, setForm] = useState({
     fullName: '', tabooName: '', courtesyName: '', otherNames: '', gender: 0,
     birthYear: '', birthMonth: '', birthDay: '', deathYear: '', deathMonth: '', deathDay: '',
@@ -79,7 +81,9 @@ export function MemberFormModal({ open, onClose, onSave, members, editingMember 
           tabooName: editingMember.taboo_name || '',
           courtesyName: editingMember.courtesy_name || '',
           otherNames: editingMember.other_names || '',
-          gender: editingMember.gender === 'female' ? 1 : 0,
+          gender: editingMember.gender === 'female' || editingMember.gender === 1
+            ? 1
+            : editingMember.gender === 'other' || editingMember.gender === 2 ? 2 : 0,
           birthYear: editingMember.birth_year || '',
           birthMonth: editingMember.birth_month || '',
           birthDay: editingMember.birth_day || '',
@@ -107,12 +111,20 @@ export function MemberFormModal({ open, onClose, onSave, members, editingMember 
           fatherId: '', motherId: '', spouseId: ''
         });
       } else {
-        setForm({ fullName: '', tabooName: '', courtesyName: '', otherNames: '', gender: 0, birthYear: '', birthMonth: '', birthDay: '', deathYear: '', deathMonth: '', deathDay: '', birthDateLunar: '', birthLunarYear: '', birthLunarMonth: '', birthLunarDay: '', deathDateLunar: '', deathLunarYear: '', deathLunarMonth: '', deathLunarDay: '', isAlive: true, isInLaw: false, birthOrder: '', biography: '', note: '', generationLevel: 1, phoneNumber: '', occupation: '', currentResidence: '', avatarUrl: '', fatherId: '', motherId: '', spouseId: '' });
+        const newMemberForm = { fullName: '', tabooName: '', courtesyName: '', otherNames: '', gender: 0, birthYear: '', birthMonth: '', birthDay: '', deathYear: '', deathMonth: '', deathDay: '', birthDateLunar: '', birthLunarYear: '', birthLunarMonth: '', birthLunarDay: '', deathDateLunar: '', deathLunarYear: '', deathLunarMonth: '', deathLunarDay: '', isAlive: true, isInLaw: false, birthOrder: '', biography: '', note: '', generationLevel: 1, phoneNumber: '', occupation: '', currentResidence: '', avatarUrl: '', fatherId: '', motherId: '', spouseId: '' };
+        const relationMember = members.find(member => String(member.id) === String(initialRelation?.memberId));
+        if (relationMember && initialRelation.type === 'spouse') {
+          newMemberForm.spouseId = relationMember.id;
+          newMemberForm.gender = initialRelation.defaultGender ?? 0;
+        } else if (relationMember && initialRelation.type === 'parent_child') {
+          newMemberForm[initialRelation.parentField] = relationMember.id;
+        }
+        setForm(newMemberForm);
       }
       setError('');
       setAvatarFile(null);
     }
-  }, [open, editingMember]);
+  }, [open, editingMember, initialRelation, members]);
 
   const update = (field, value) => setForm(f => ({ ...f, [field]: value }));
 
@@ -210,181 +222,98 @@ export function MemberFormModal({ open, onClose, onSave, members, editingMember 
     update(field === 'birth' ? 'birthDay' : 'deathDay', day);
   };
 
-  const inputStyle = {
-    width: '100%', height: 42, padding: '0 12px', fontSize: '0.875rem',
-    background: '#FFFFFF', border: '1.5px solid #E7DED4',
-    borderRadius: 10, color: '#2B211B', outline: 'none', boxSizing: 'border-box'
-  };
-  const labelStyle = { display: 'block', fontSize: '0.78rem', fontWeight: 700, color: '#756A61', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: 5 };
-
-  if (!open) return null;
-  return (
-    <div style={{ position: 'fixed', inset: 0, zIndex: 2100, background: 'rgba(43, 33, 27, 0.45)', backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
-      <div style={{ background: '#FFFFFF', borderRadius: 20, width: '100%', maxWidth: 680, maxHeight: '90vh', display: 'flex', flexDirection: 'column', boxShadow: '0 20px 50px rgba(43,33,27,0.15)', border: '1px solid #E7DED4' }}>
-        <div style={{ padding: '18px 24px', borderBottom: '1px solid #E7DED4', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <div style={{ fontWeight: 700, fontSize: '1.1rem', color: '#2B211B' }}>{editingMember ? 'Chỉnh sửa thành viên' : 'Thêm thành viên mới'}</div>
-          <button onClick={onClose} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#756A61', fontSize: '1.3rem' }}>✕</button>
-        </div>
-
-        <div style={{ overflowY: 'auto', padding: '20px 24px', flex: 1 }}>
-          {error && <div style={{ background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.3)', borderRadius: 10, padding: '10px 14px', marginBottom: 16, color: '#ef4444', fontSize: '0.875rem' }}>{error}</div>}
-
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16, marginBottom: 16 }}>
-            <div>
-              <label style={labelStyle}>Họ và tên *</label>
-              <input style={inputStyle} value={form.fullName} onChange={e => update('fullName', e.target.value)} placeholder="Ví dụ: Nguyễn Văn A..." />
-            </div>
-            <div>
-              <label style={labelStyle}>Tên húy (Tên thờ)</label>
-              <input style={inputStyle} value={form.tabooName} onChange={e => update('tabooName', e.target.value)} placeholder="Không bắt buộc..." />
-            </div>
-            <div>
-              <label style={labelStyle}>Tên tự / tên khác</label>
-              <input style={inputStyle} value={form.courtesyName} onChange={e => update('courtesyName', e.target.value)} placeholder="Không bắt buộc..." />
-            </div>
-            <div>
-              <label style={labelStyle}>Tên khác</label>
-              <input style={inputStyle} value={form.otherNames} onChange={e => update('otherNames', e.target.value)} placeholder="Tên thường gọi, bí danh..." />
-            </div>
-          </div>
-
-          <div style={{ display: 'grid', gridTemplateColumns: 'minmax(180px, 1fr)', gap: 16, marginBottom: 16 }}>
-            <div>
-              <label style={labelStyle}>Giới tính</label>
-              <select style={inputStyle} value={form.gender} onChange={e => update('gender', e.target.value)}>
-                <option value={0}>Nam</option>
-                <option value={1}>Nữ</option>
-                <option value={2}>Khác</option>
-              </select>
-            </div>
-          </div>
-
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16, marginBottom: 16 }}>
-            <div>
-              <label style={labelStyle}>Ngày sinh dương lịch</label>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1.4fr', gap: 6 }}>
-                <input style={{ ...inputStyle, gridColumn: '1 / -1' }} type="date" value={formatDateInput(form.birthYear, form.birthMonth, form.birthDay)} onChange={e => updateSolarDate('birth', e.target.value)} />
-              </div>
-            </div>
-            <div>
-              <label style={labelStyle}>Ngày sinh âm lịch</label>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1.4fr', gap: 6 }}>
-                <input style={inputStyle} type="number" min={1} max={30} value={form.birthLunarDay} onChange={e => update('birthLunarDay', e.target.value)} placeholder="Ngày" />
-                <input style={inputStyle} type="number" min={1} max={12} value={form.birthLunarMonth} onChange={e => update('birthLunarMonth', e.target.value)} placeholder="Tháng" />
-                <input style={inputStyle} type="number" min={1} max={2100} value={form.birthLunarYear} onChange={e => update('birthLunarYear', e.target.value)} placeholder="Năm" />
-              </div>
-            </div>
-          </div>
-
-          {!form.isAlive && <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16, marginBottom: 16 }}>
-            <div>
-              <label style={labelStyle}>Ngày mất dương lịch</label>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1.4fr', gap: 6 }}>
-                <input style={{ ...inputStyle, gridColumn: '1 / -1' }} type="date" value={formatDateInput(form.deathYear, form.deathMonth, form.deathDay)} onChange={e => updateSolarDate('death', e.target.value)} />
-              </div>
-            </div>
-            <div>
-              <label style={labelStyle}>Ngày mất âm lịch</label>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1.4fr', gap: 6 }}>
-                <input style={inputStyle} type="number" min={1} max={30} value={form.deathLunarDay} onChange={e => update('deathLunarDay', e.target.value)} placeholder="Ngày" />
-                <input style={inputStyle} type="number" min={1} max={12} value={form.deathLunarMonth} onChange={e => update('deathLunarMonth', e.target.value)} placeholder="Tháng" />
-                <input style={inputStyle} type="number" min={1} max={2100} value={form.deathLunarYear} onChange={e => update('deathLunarYear', e.target.value)} placeholder="Năm" />
-              </div>
-            </div>
-          </div>}
-
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 16, marginBottom: 16 }}>
-            <div>
-              <label style={labelStyle}>Đời thứ (Thế hệ)</label>
-              <input style={inputStyle} type="number" value={form.generationLevel} onChange={e => update('generationLevel', e.target.value)} min={1} max={30} />
-            </div>
-            <div>
-              <label style={labelStyle}>Thứ tự sinh</label>
-              <input style={inputStyle} type="number" value={form.birthOrder} onChange={e => update('birthOrder', e.target.value)} min={1} placeholder="Con thứ..." />
-            </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, paddingTop: 22 }}>
-              <input type="checkbox" id="is-alive" checked={form.isAlive} onChange={e => {
-                update('isAlive', e.target.checked);
-                if (e.target.checked) {
-                  update('deathYear', ''); update('deathMonth', ''); update('deathDay', '');
-                  update('deathDateLunar', ''); update('deathLunarYear', ''); update('deathLunarMonth', ''); update('deathLunarDay', '');
-                }
-              }} />
-              <label htmlFor="is-alive" style={{ cursor: 'pointer', fontSize: '0.9rem', color: '#2B211B' }}>Còn sống</label>
-            </div>
-          </div>
-
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 16 }}>
-            <input type="checkbox" id="is-in-law" checked={form.isInLaw} onChange={e => update('isInLaw', e.target.checked)} />
-            <label htmlFor="is-in-law" style={{ cursor: 'pointer', fontSize: '0.9rem', color: '#2B211B' }}>Thành viên dâu/rể</label>
-          </div>
-
-          {!editingMember && (
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 16, marginBottom: 16 }}>
-              <div>
-                <label style={labelStyle}>Cha</label>
-                <select style={inputStyle} value={form.fatherId} onChange={e => update('fatherId', e.target.value)}>
-                  <option value="">-- Chọn cha --</option>
-                  {members.filter(m => m.gender !== 'female' && m.gender !== 1 && m.gender !== '1').map(m => (
-                    <option key={m.id} value={m.id}>{m.full_name}</option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label style={labelStyle}>Mẹ</label>
-                <select style={inputStyle} value={form.motherId} onChange={e => update('motherId', e.target.value)}>
-                  <option value="">-- Chọn mẹ --</option>
-                  {members.filter(m => m.gender === 'female' || m.gender === 1 || m.gender === '1').map(m => (
-                    <option key={m.id} value={m.id}>{m.full_name}</option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label style={labelStyle}>Vợ/Chồng</label>
-                <select style={inputStyle} value={form.spouseId} onChange={e => update('spouseId', e.target.value)}>
-                  <option value="">-- Chọn --</option>
-                  {members.map(m => (
-                    <option key={m.id} value={m.id}>{m.full_name}</option>
-                  ))}
-                </select>
-              </div>
-            </div>
-          )}
-
-          <div>
-            <label style={labelStyle}>Tiểu sử</label>
-            <textarea style={{ ...inputStyle, height: 80, padding: '8px 12px', resize: 'vertical' }}
-              value={form.biography} onChange={e => update('biography', e.target.value)} placeholder="Ghi chú về thành viên..." />
-          </div>
-
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16, marginTop: 16 }}>
-            <div>
-              <label style={labelStyle}>Avatar URL</label>
-              <input style={inputStyle} type="url" value={form.avatarUrl} onChange={e => update('avatarUrl', e.target.value)} placeholder="https://..." />
-              <input style={{ ...inputStyle, marginTop: 6, padding: 6 }} type="file" accept="image/jpeg,image/png,image/webp" onChange={e => setAvatarFile(e.target.files?.[0] || null)} />
-            </div>
-            <div>
-              <label style={labelStyle}>Ghi chú riêng</label>
-              <input style={inputStyle} value={form.note} onChange={e => update('note', e.target.value)} placeholder="Thông tin bổ sung..." />
-            </div>
-          </div>
-
-          <div style={{ marginTop: 16, paddingTop: 16, borderTop: '1px solid #E7DED4' }}>
-            <div style={{ ...labelStyle, marginBottom: 10 }}>Thông tin liên hệ và nghề nghiệp</div>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
-              <input style={inputStyle} type="tel" value={form.phoneNumber} onChange={e => update('phoneNumber', e.target.value)} placeholder="Số điện thoại" />
-              <input style={inputStyle} value={form.occupation} onChange={e => update('occupation', e.target.value)} placeholder="Nghề nghiệp" />
-              <input style={{ ...inputStyle, gridColumn: '1 / -1' }} value={form.currentResidence} onChange={e => update('currentResidence', e.target.value)} placeholder="Nơi ở hiện tại" />
-            </div>
-          </div>
-        </div>
-
-        <div style={{ padding: '14px 24px', borderTop: '1px solid #E7DED4', display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
-          <button className="ft-btn-secondary" onClick={onClose} disabled={saving}>Hủy</button>
-          <button className="ft-btn-primary" onClick={handleSave} disabled={saving}>{saving ? 'Đang lưu...' : editingMember ? 'Cập nhật' : 'Thêm thành viên'}</button>
-        </div>
-      </div>
+  const nodeOptions = filter => members.filter(filter).map(m => ({
+    value: m.id,
+    label: m.full_name || m.fullName || 'Chưa đặt tên',
+    description: [m.generation || m.generationLevel ? `Đời ${m.generation || m.generationLevel}` : null, m.birth_year || m.birthYear].filter(Boolean).join(' · '),
+  }));
+  const isFemaleNode = m => m.gender === 'female' || m.gender === 1 || m.gender === '1';
+  const setRelation = field => value => update(field, value ? value : '');
+  const lunarInputs = prefix => (
+    <div className="ft-lunar-inputs">
+      <TextField type="number" min={1} max={30} value={form[`${prefix}LunarDay`]} onChange={e => update(`${prefix}LunarDay`, e.target.value)} placeholder="Ngày" aria-label="Ngày âm" />
+      <TextField type="number" min={1} max={12} value={form[`${prefix}LunarMonth`]} onChange={e => update(`${prefix}LunarMonth`, e.target.value)} placeholder="Tháng" aria-label="Tháng âm" />
+      <TextField type="number" min={1} max={2100} value={form[`${prefix}LunarYear`]} onChange={e => update(`${prefix}LunarYear`, e.target.value)} placeholder="Năm" aria-label="Năm âm" />
     </div>
+  );
+  const toggleAlive = checked => {
+    update('isAlive', checked);
+    if (checked) {
+      update('deathYear', ''); update('deathMonth', ''); update('deathDay', '');
+      update('deathDateLunar', ''); update('deathLunarYear', ''); update('deathLunarMonth', ''); update('deathLunarDay', '');
+    }
+  };
+
+  return (
+    <ModalShell
+      open={open}
+      onClose={onClose}
+      as="form"
+      onSubmit={event => { event.preventDefault(); handleSave(); }}
+      size="lg"
+      title={editingMember ? 'Chỉnh sửa thành viên' : 'Thêm thành viên mới'}
+      subtitle={editingMember ? editingMember.full_name : 'Đời được tự suy ra khi chọn cha mẹ hoặc vợ chồng.'}
+      icon={<UiIcon name={editingMember ? 'edit' : 'user-plus'} />}
+      busy={saving}
+      mobileSheet
+      footer={<>
+        <Button variant="outline" color="neutral" onClick={onClose} disabled={saving}>Hủy</Button>
+        <Button type="submit" icon={<UiIcon name={editingMember ? 'save' : 'plus'} />} loading={saving} disabled={!form.fullName.trim()}>{editingMember ? 'Cập nhật' : 'Thêm thành viên'}</Button>
+      </>}
+    >
+      <div className="ui-stack">
+        {error && <Alert variant="error" compact onClose={() => setError('')}>{error}</Alert>}
+        <div className="ui-form-grid">
+          <TextField label="Họ và tên" required value={form.fullName} onChange={e => update('fullName', e.target.value)} placeholder="Ví dụ: Nguyễn Văn A..." data-autofocus />
+          <TextField label="Tên húy (tên thờ)" value={form.tabooName} onChange={e => update('tabooName', e.target.value)} placeholder="Không bắt buộc..." />
+          <TextField label="Tên tự" value={form.courtesyName} onChange={e => update('courtesyName', e.target.value)} placeholder="Không bắt buộc..." />
+          <TextField label="Tên khác" value={form.otherNames} onChange={e => update('otherNames', e.target.value)} placeholder="Tên thường gọi, bí danh..." />
+          <Select label="Giới tính" options={[{ value: 0, label: 'Nam' }, { value: 1, label: 'Nữ' }, { value: 2, label: 'Khác' }]} value={Number(form.gender)} onChange={value => update('gender', value)} />
+          <TextField label="Đời thứ" type="number" value={form.generationLevel} onChange={e => update('generationLevel', e.target.value)} min={1} max={30} />
+          <TextField label="Thứ tự sinh" type="number" value={form.birthOrder} onChange={e => update('birthOrder', e.target.value)} min={1} placeholder="Con thứ..." />
+          <div className="ui-field" style={{ justifyContent: 'flex-end', gap: 10, paddingBottom: 8 }}>
+            <Checkbox label="Còn sống" checked={form.isAlive} onChange={toggleAlive} />
+            <Checkbox label="Thành viên dâu/rể" checked={form.isInLaw} onChange={checked => update('isInLaw', checked)} />
+          </div>
+        </div>
+
+        <div className="ui-form-grid">
+          <DatePicker label="Ngày sinh dương lịch" value={formatDateInput(form.birthYear, form.birthMonth, form.birthDay)} onChange={value => updateSolarDate('birth', value)} />
+          <div className="ui-field"><span className="ui-field__label">Ngày sinh âm lịch</span>{lunarInputs('birth')}</div>
+          {!form.isAlive && <>
+            <DatePicker label="Ngày mất dương lịch" value={formatDateInput(form.deathYear, form.deathMonth, form.deathDay)} onChange={value => updateSolarDate('death', value)} />
+            <div className="ui-field"><span className="ui-field__label">Ngày mất âm lịch</span>{lunarInputs('death')}</div>
+          </>}
+        </div>
+
+        {!editingMember && (
+          <div className="ui-form-grid">
+            <Select label="Cha" searchable clearable placeholder="Chọn cha" options={nodeOptions(m => !isFemaleNode(m))} value={form.fatherId} onChange={setRelation('fatherId')} />
+            <Select label="Mẹ" searchable clearable placeholder="Chọn mẹ" options={nodeOptions(isFemaleNode)} value={form.motherId} onChange={setRelation('motherId')} />
+            <Select label="Vợ / chồng" searchable clearable placeholder="Chọn vợ / chồng" options={nodeOptions(() => true)} value={form.spouseId} onChange={setRelation('spouseId')} />
+          </div>
+        )}
+
+        <TextField label="Tiểu sử" multiline rows={3} value={form.biography} onChange={e => update('biography', e.target.value)} placeholder="Ghi chú về thành viên..." />
+
+        <div className="ui-form-grid">
+          <div className="ui-stack" style={{ gap: 8 }}>
+            <TextField label="Ảnh đại diện (đường dẫn)" type="url" icon={<UiIcon name="link" />} value={form.avatarUrl} onChange={e => update('avatarUrl', e.target.value)} placeholder="https://..." />
+            <FileInput compact accept="image/jpeg,image/png,image/webp" value={avatarFile} onChange={setAvatarFile} hint="Hoặc tải ảnh lên (JPG, PNG, WEBP)" />
+          </div>
+          <TextField label="Ghi chú riêng" multiline rows={3} value={form.note} onChange={e => update('note', e.target.value)} placeholder="Thông tin bổ sung..." />
+        </div>
+
+        <fieldset className="ft-form-fieldset">
+          <legend>Thông tin liên hệ và nghề nghiệp</legend>
+          <div className="ui-form-grid">
+            <TextField label="Số điện thoại" type="tel" icon={<UiIcon name="phone" />} value={form.phoneNumber} onChange={e => update('phoneNumber', e.target.value)} />
+            <TextField label="Nghề nghiệp" value={form.occupation} onChange={e => update('occupation', e.target.value)} />
+            <TextField fieldClassName="ui-span-all" label="Nơi ở hiện tại" icon={<UiIcon name="map-pin" />} value={form.currentResidence} onChange={e => update('currentResidence', e.target.value)} />
+          </div>
+        </fieldset>
+      </div>
+    </ModalShell>
   );
 }
 
@@ -523,36 +452,48 @@ function NodeCard({ member, selectedId, onSelectId, minimal }) {
             </g>
           </g>
 
-          <circle cx={centerX + coupleGap / 2} cy={member.y + cardHeight / 2} r={13} fill="#FFFFFF" stroke="#f59e0b" strokeWidth={1.5} />
-          <text x={centerX + coupleGap / 2} y={member.y + cardHeight / 2 + 5} textAnchor="middle" fontSize={14} aria-label="Vợ chồng">💍</text>
+          <g aria-label="Vợ chồng" fill="none" stroke="#b08a3e" strokeWidth={1.6}>
+            <circle cx={centerX + coupleGap / 2 - 3.5} cy={member.y + cardHeight / 2} r={5.5} />
+            <circle cx={centerX + coupleGap / 2 + 3.5} cy={member.y + cardHeight / 2} r={5.5} />
+          </g>
         </>
       )}
     </g>
   );
 }
 
-function PersonAvatar({ person, size = 40 }) {
-  const colors = GENDER_COLORS[person?.gender] || GENDER_COLORS.other;
-  const initials = person?.full_name?.split(' ').slice(-2).map(w => w[0]).join('').toUpperCase() || '?';
+/* ─── Cụm thu phóng: tự giữ tỉ lệ để khi cuộn chỉ cụm này vẽ lại ─── */
+function ZoomControls({ viewRef, listenerRef, disabled }) {
+  const [scale, setScale] = useState(1);
+  useEffect(() => {
+    listenerRef.current = setScale;
+    return () => { listenerRef.current = null; };
+  }, [listenerRef]);
+  const percent = Math.round(scale * 100);
+  const options = [...new Set([25, 50, 75, 100, 125, 150, 200, percent])].sort((a, b) => a - b);
+  const change = (value) => {
+    if (value === 'fit') viewRef.current?.fit();
+    else viewRef.current?.zoomTo(Number(value) / 100);
+  };
   return (
-    <div style={{
-      width: size, height: size, borderRadius: '50%', flexShrink: 0,
-      background: colors.bg, border: `2px solid ${colors.border}`,
-      display: 'flex', alignItems: 'center', justifyContent: 'center',
-      fontSize: size * 0.34, fontWeight: 700, color: colors.text, overflow: 'hidden'
-    }}>
-      {person?.avatar_url ? (
-        <img src={person.avatar_url.startsWith('http') ? person.avatar_url : `${API_ORIGIN}${person.avatar_url}`} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-      ) : initials}
+    <div className="ft-toolbar-group ft-zoom-group" role="group" aria-label="Thu phóng phả đồ">
+      <Button size="sm" variant="outline" color="neutral" iconOnly icon={<UiIcon name="minus" />} onClick={() => viewRef.current?.zoomBy(1 / 1.2)} title="Thu nhỏ" disabled={disabled} />
+      <div className="ft-zoom-select">
+        <Select size="sm" mobileSheet={false} value={String(percent)} onChange={value => change(String(value))} disabled={disabled}
+          options={[...options.map(value => ({ value: String(value), label: `${value}%` })), { value: 'fit', label: 'Vừa khung' }]} />
+      </div>
+      <Button size="sm" variant="outline" color="neutral" iconOnly icon={<UiIcon name="plus" />} onClick={() => viewRef.current?.zoomBy(1.2)} title="Phóng to" disabled={disabled} />
+      <Button size="sm" variant="outline" color="neutral" iconOnly icon={<UiIcon name="maximize" />} onClick={() => viewRef.current?.fit()} title="Vừa khung nhìn" disabled={disabled} />
     </div>
   );
 }
 
 /* ─── Main FamilyTree Page ──────────────────────────────────── */
 export default function FamilyTree() {
-  const navigate = useNavigate();
-  const { hasPermission } = useFamilyTree();
+  const { hasPermission, currentTreeId, currentTreeName } = useFamilyTree();
   const [searchParams] = useSearchParams();
+  const navigate = useNavigate();
+  const location = useLocation();
   const exportRef = useRef(null);
 
   const [treeData, setTreeData] = useState({ members: [], relationships: [] });
@@ -570,30 +511,133 @@ export default function FamilyTree() {
   const [kinshipTo, setKinshipTo] = useState('');
   const [kinshipLoading, setKinshipLoading] = useState(false);
   const kinshipRequestRef = useRef(0);
-  const [toast, setToast] = useState(null);
-  const [viewBox, setViewBox] = useState({ x: -400, y: -100, w: 1200, h: 700 });
-  const [treeZoom, setTreeZoom] = useState(1);
+  // Điều khiển thu phóng cây (RecursiveTree expose qua viewRef)
+  const viewRef = useRef(null);
+  // Tỉ lệ thu phóng chỉ chuyển cho cụm ZoomControls (không làm cả trang vẽ lại khi cuộn)
+  const scaleListenerRef = useRef(null);
+  const handleScaleChange = useCallback(scale => scaleListenerRef.current?.(scale), []);
+  const [statsOpen, setStatsOpen] = useState(false);
+  // Thành viên đang được chỉ trên cây (chọn từ ngăn danh sách, không mở popup chi tiết)
+  const [highlightedId, setHighlightedId] = useState(null);
 
   const dragRef = useRef(null);
   const [searchTerm, setSearchTerm] = useState('');
   const [leftPanelOpen, setLeftPanelOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
+  // Chế độ xem: ẩn sidebar + header, phả đồ chiếm toàn màn hình
+  const [viewMode, setViewMode] = useState(false);
+  const filterAnchorRef = useRef(null);
+  const exportAnchorRef = useRef(null);
+  // Ngăn tìm kiếm chỉ vẽ dần từng đợt để danh sách dài không làm giật
+  const [drawerLimit, setDrawerLimit] = useState(DRAWER_PAGE_SIZE);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsSaving, setSettingsSaving] = useState(false);
+  const [settings, setSettings] = useState(() => normalizeTreeDisplaySettings({
+    ...DEFAULT_TREE_DISPLAY_SETTINGS,
+    title: { ...DEFAULT_TREE_DISPLAY_SETTINGS.title, text: currentTreeName || '' },
+  }));
+  const [focusRequest, setFocusRequest] = useState(null);
+  const [previewOpen, setPreviewOpen] = useState(false);
+  // Khổ giấy đang xem trước (đổi tại màn xem trước, không lưu vào cấu hình)
+  const [previewPaper, setPreviewPaper] = useState(null);
+  // Thông báo đang tạo file; html2canvas chiếm luồng chính nên hiện lớp phủ trước khi chụp
+  const [exportBusy, setExportBusy] = useState(null);
 
   const [filterOpen, setFilterOpen] = useState(false);
   const [filters, setFilters] = useState({
     minimalView: false,
+    minGeneration: null,
     maxGeneration: null,
     hideInLaw: false,
     hideMale: false,
     hideFemale: false,
+    hideAdopted: false,
   });
   const filtersRef = useRef(filters);
   useEffect(() => { filtersRef.current = filters; }, [filters]);
 
 
-  const showToast = (msg, type = 'success') => {
-    setToast({ msg, type });
-    setTimeout(() => setToast(null), 3000);
+  const exitViewMode = useCallback(() => {
+    setViewMode(false);
+    if (document.fullscreenElement) document.exitFullscreen?.().catch(() => { });
+  }, []);
+  const toggleViewMode = () => {
+    if (viewMode) { exitViewMode(); return; }
+    setViewMode(true);
+    // Thêm toàn màn hình của trình duyệt khi hỗ trợ (không bắt buộc)
+    document.documentElement.requestFullscreen?.().catch(() => { });
+  };
+  useEffect(() => {
+    if (!viewMode) return undefined;
+    const onKeyDown = (event) => { if (event.key === 'Escape') setViewMode(false); };
+    // Thoát toàn màn hình bằng Esc của trình duyệt -> thoát luôn chế độ xem
+    const onFullscreenChange = () => { if (!document.fullscreenElement) setViewMode(false); };
+    document.addEventListener('keydown', onKeyDown);
+    document.addEventListener('fullscreenchange', onFullscreenChange);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('fullscreenchange', onFullscreenChange);
+    };
+  }, [viewMode]);
+  useEffect(() => () => { if (document.fullscreenElement) document.exitFullscreen?.().catch(() => { }); }, []);
+
+  // Bấm ra ngoài (hoặc Esc) thì đóng popup lọc / xuất
+  useEffect(() => {
+    if (!filterOpen && !exportOpen) return undefined;
+    const onPointerDown = (event) => {
+      if (filterOpen && !filterAnchorRef.current?.contains(event.target)) setFilterOpen(false);
+      if (exportOpen && !exportAnchorRef.current?.contains(event.target)) setExportOpen(false);
+    };
+    const onKeyDown = (event) => {
+      if (event.key === 'Escape') { setFilterOpen(false); setExportOpen(false); }
+    };
+    document.addEventListener('pointerdown', onPointerDown, true);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown, true);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [filterOpen, exportOpen]);
+
+  const { toast, confirm } = useFeedback();
+  const showToast = useCallback((msg, type = 'success') => {
+    if (type === 'error') toast.error(msg);
+    else if (type === 'info') toast.info(msg);
+    else toast.success(msg);
+  }, [toast]);
+
+  useEffect(() => {
+    if (!currentTreeId) return undefined;
+    let active = true;
+    familyTreeService.getTreeDisplaySettings()
+      .then(saved => {
+        if (!active) return;
+        const defaults = normalizeTreeDisplaySettings(DEFAULT_TREE_DISPLAY_SETTINGS);
+        const loaded = normalizeTreeDisplaySettings(saved || {
+          ...defaults,
+          title: { ...defaults.title, text: currentTreeName || '' },
+        });
+        setSettings(loaded);
+      })
+      .catch(error => {
+        if (active) showToast(error.response?.data?.message || 'Không thể tải cấu hình phả đồ.', 'error');
+      });
+    return () => { active = false; };
+  }, [currentTreeId, currentTreeName, showToast]);
+
+  const saveDisplaySettings = async (draft) => {
+    setSettingsSaving(true);
+    try {
+      const normalized = normalizeTreeDisplaySettings(draft);
+      await familyTreeService.saveTreeDisplaySettings(normalized);
+      setSettings(normalized);
+      setSettingsOpen(false);
+      showToast('Đã lưu cấu hình phả đồ.');
+    } catch (error) {
+      showToast(error.response?.data?.message || 'Không thể lưu cấu hình phả đồ.', 'error');
+    } finally {
+      setSettingsSaving(false);
+    }
   };
 
   const loadData = useCallback(async () => {
@@ -608,7 +652,7 @@ export default function FamilyTree() {
       setTreeData(normalizedData);
       return normalizedData;
     } catch (e) {
-      setError(e.response?.data?.message || 'Kh�ng th? t?i d? li?u.');
+      setError(e.response?.data?.message || 'Không thể tải dữ liệu.');
     } finally {
       setLoading(false);
     }
@@ -658,7 +702,14 @@ export default function FamilyTree() {
   };
 
   const handleDelete = async (memberId) => {
-    if (!confirm('Xóa thành viên này? Hành động không thể khôi phục.')) return;
+    const target = nodeById.get(String(memberId));
+    const ok = await confirm({
+      variant: 'danger',
+      title: 'Xóa thành viên?',
+      message: <>Xóa <b>{target?.full_name || 'thành viên này'}</b> khỏi gia phả. Hành động không thể khôi phục.</>,
+      confirmText: 'Xóa',
+    });
+    if (!ok) return;
     try {
       await memberService.deleteMember(memberId);
       setSelectedNode(null);
@@ -686,7 +737,8 @@ export default function FamilyTree() {
   };
 
   const handleRelationDelete = async relation => {
-    if (!hasPermission('relationship.manage') || !relation?.id || !window.confirm('Xóa quan hệ này?')) return;
+    if (!hasPermission('relationship.manage') || !relation?.id) return;
+    if (!(await confirm({ variant: 'danger', title: 'Xóa quan hệ?', message: 'Quan hệ này sẽ bị xóa khỏi cây gia phả.', confirmText: 'Xóa' }))) return;
     setRelationSaving(true);
     try {
       await relationshipService.deleteRelationship(relation.type === 'marriage' ? 'spouse' : 'parent', relation.id);
@@ -718,48 +770,54 @@ export default function FamilyTree() {
     else setKinship(null);
   }, [kinshipFrom, kinshipTo]);
 
-  const exportTreePng = async () => {
-    if (!exportRef.current) return;
+  // Xuất ảnh: chờ font sẵn sàng rồi chụp tờ phả đồ ở kích thước thật
+  const runExport = async (message, task, errorMessage) => {
+    if (exportBusy || !exportRef.current) return;
+    setExportBusy(message);
     try {
-      const canvas = await html2canvas(exportRef.current, {
-        scale: 2,
-        useCORS: true,
-        backgroundColor: '#FAF7F1'
-      });
-      const link = document.createElement('a');
-      link.download = 'cay-gia-pha.png';
-      link.href = canvas.toDataURL('image/png');
-      link.click();
+      await nextPaint();
+      await task(exportRef.current);
     } catch (err) {
       console.error(err);
-      showToast('Kh�ng th? xu?t PNG.', 'error');
+      showToast(errorMessage, 'error');
+    } finally {
+      setExportBusy(null);
     }
   };
 
-  const exportTreePdf = async () => {
-    if (!exportRef.current) return;
-    try {
-      const canvas = await html2canvas(exportRef.current, {
-        scale: 2,
-        useCORS: true,
-        backgroundColor: '#FAF7F1'
-      });
-      const imgData = canvas.toDataURL('image/png');
-      const pdf = new jsPDF({
-        orientation: canvas.width > canvas.height ? 'landscape' : 'portrait',
-        unit: 'px',
-        format: [canvas.width, canvas.height]
-      });
-      pdf.addImage(imgData, 'PNG', 0, 0, canvas.width, canvas.height);
-      pdf.save('cay-gia-pha.pdf');
-    } catch (err) {
-      console.error(err);
-      showToast('Kh�ng th? xu?t PDF.', 'error');
+  const exportTreePng = () => runExport('Đang tạo ảnh PNG…',
+    root => exportPng(root, { backgroundColor: settings.canvas.backgroundColor }), 'Không thể xuất PNG.');
+
+  const exportTreePdf = (paper = settings.paper) => runExport('Đang tạo file PDF…',
+    root => exportPdf(root, { backgroundColor: settings.canvas.backgroundColor, paper }), 'Không thể xuất PDF.');
+
+  const printTree = (paper = settings.paper) => {
+    if (exportBusy || !exportRef.current) return;
+    // Mở cửa sổ ngay trong lúc bấm để trình duyệt không chặn
+    const printWindow = window.open('', '_blank');
+    if (!printWindow) {
+      showToast('Cho phép cửa sổ bật lên để in phả đồ.', 'error');
+      return;
     }
+    printWindow.document.write('<p style="font-family:sans-serif;padding:24px">Đang chuẩn bị bản in…</p>');
+    runExport('Đang chuẩn bị bản in…', async root => {
+      try {
+        await printTreeImage(root, printWindow, { backgroundColor: settings.canvas.backgroundColor, paper });
+      } catch (err) {
+        printWindow.close();
+        throw err;
+      }
+    }, 'Không thể chuẩn bị bản in.');
   };
 
+  const openPreview = () => {
+    setPreviewPaper(settings.paper);
+    setPreviewOpen(true);
+  };
+
+  const searchNeedle = normalizeText(searchTerm);
   const filteredNodes = treeData.members.filter(n =>
-    !searchTerm || n.full_name?.toLowerCase().includes(searchTerm.toLowerCase())
+    !searchNeedle || normalizeText(n.full_name || n.fullName).includes(searchNeedle)
   );
   const filteredIds = new Set(filteredNodes.map(n => n.id));
   const nodeById = new Map(treeData.members.map(node => [String(node.id), node]));
@@ -807,22 +865,95 @@ export default function FamilyTree() {
   };
   const descendantStats = computeDescendantStats(selectedNode);
 
-  const edgeColor = (type) => type === 'marriage' ? '#f59e0b' : '#E7DED4';
+  const edgeColor = (type) => type === 'marriage' ? '#f59e0b' : 'var(--color-border)';
 
-  const maxGenAvailable = Math.max(1, ...treeData.members.map(m => Number(m.generation ?? 1)), 1);
+  const maxGenAvailable = Math.max(1, ...treeData.members.map(m => Number(m.generation ?? m.generationLevel ?? 1)), 1);
+  const maleCount = treeData.members.filter(member => member.gender === 'male' || member.gender === 0).length;
+  const femaleCount = treeData.members.filter(member => member.gender === 'female' || member.gender === 1).length;
   const activeFilterCount = (filters.minimalView ? 1 : 0) + (filters.hideInLaw ? 1 : 0) + (filters.hideMale ? 1 : 0)
-    + (filters.hideFemale ? 1 : 0) + (filters.maxGeneration != null && filters.maxGeneration < maxGenAvailable ? 1 : 0);
-  const resetFilters = () => setFilters({ minimalView: false, maxGeneration: null, hideInLaw: false, hideMale: false, hideFemale: false });
+    + (filters.hideFemale ? 1 : 0) + (filters.hideAdopted ? 1 : 0)
+    + (filters.minGeneration != null && filters.minGeneration > 1 ? 1 : 0)
+    + (filters.maxGeneration != null && filters.maxGeneration < maxGenAvailable ? 1 : 0);
+  const resetFilters = () => setFilters({ minimalView: false, minGeneration: null, maxGeneration: null, hideInLaw: false, hideMale: false, hideFemale: false, hideAdopted: false });
+
+  // ─── Thống kê nhanh (thẻ dưới góc trái phả đồ) ───
+  const totalMembers = treeData.members.length;
+  const aliveCount = treeData.members.filter(member => member.isAlive !== false).length;
+  const inLawCount = treeData.members.filter(member => member.is_in_law || member.isInLaw).length;
+  const percentOf = (count) => (totalMembers ? Math.round(count * 100 / totalMembers) : 0);
+  const generationCounts = Array.from({ length: maxGenAvailable }, (_, index) => ({
+    level: index + 1,
+    count: treeData.members.filter(member => Number(member.generation ?? member.generationLevel ?? 1) === index + 1).length,
+  }));
+  const maxGenerationCount = Math.max(1, ...generationCounts.map(item => item.count));
+
+  // ─── Chọn đời trên thanh thao tác: "Tất cả" hoặc chỉ 1 đời ───
+  const generationValue = !filters.minGeneration && !filters.maxGeneration
+    ? 'all'
+    : filters.maxGeneration && (filters.minGeneration || 1) === filters.maxGeneration ? String(filters.maxGeneration) : 'custom';
+  const changeGenerationView = (value) => {
+    if (value === 'all') setFilters(current => ({ ...current, minGeneration: null, maxGeneration: null }));
+    else if (value !== 'custom') {
+      const generation = Number(value);
+      setFilters(current => ({ ...current, minGeneration: generation === 1 ? null : generation, maxGeneration: generation }));
+    }
+  };
+
+  // ─── Chỉ thành viên trên cây từ ngăn danh sách ───
+  const focusMemberOnTree = (member) => {
+    if (!member) return;
+    resetFilters();
+    setHighlightedId(member.id);
+    setFocusRequest({ id: member.id, nonce: Date.now() });
+    // Trên điện thoại ngăn danh sách che phả đồ -> đóng lại để thấy vị trí thành viên
+    if (window.innerWidth < 768) setLeftPanelOpen(false);
+  };
+  const highlightedMember = highlightedId != null ? nodeById.get(String(highlightedId)) || null : null;
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', minHeight: '100vh', height: '100vh', background: '#FAF7F1', color: '#2B211B', fontFamily: 'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif' }}>
-      {toast && (
-        <div style={{ position: 'fixed', top: 20, right: 20, zIndex: 9999, padding: '12px 20px', borderRadius: 12, background: toast.type === 'error' ? '#ef4444' : toast.type === 'info' ? '#3b82f6' : '#22c55e', color: '#fff', fontWeight: 600, fontSize: '0.9rem', boxShadow: '0 8px 24px rgba(43,33,27,0.2)' }}>
-          {toast.msg}
-        </div>
-      )}
+    <div className={`page family-tree-page${viewMode ? ' is-view-mode' : ''}`} style={{ display: 'flex', flexDirection: 'column', minHeight: '100vh', height: '100vh', boxSizing: 'border-box', background: 'var(--color-bg)', color: 'var(--color-text-primary)', fontFamily: 'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif' }}>
 
       <Navbar />
+
+      {settingsOpen && hasPermission('family_info.edit') && createPortal(
+        <TreeDisplaySettingsPanel
+          settings={settings}
+          treeName={currentTreeName}
+          onSave={saveDisplaySettings}
+          onClose={() => setSettingsOpen(false)}
+          saving={settingsSaving}
+        />,
+        document.body
+      )}
+
+      {previewOpen && previewPaper && createPortal(
+        <TreePrintPreview
+          members={treeData.members}
+          relationships={treeData.relationships}
+          filters={filters}
+          settings={settings}
+          paper={previewPaper}
+          onPaperChange={setPreviewPaper}
+          onDownloadPdf={() => exportTreePdf(previewPaper)}
+          onPrint={() => printTree(previewPaper)}
+          onClose={() => setPreviewOpen(false)}
+          busy={!!exportBusy}
+        />,
+        document.body
+      )}
+
+      {exportBusy && createPortal(
+        <div className="ft-export-busy" role="status" aria-live="polite">
+          <div className="ft-export-busy-card">
+            <span className="ft-export-spinner" aria-hidden="true" />
+            <div>
+              <strong>{exportBusy}</strong>
+              <small>Cây lớn có thể mất vài giây, vui lòng không đóng trang.</small>
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
 
       {/* Styles Lạc Việt UI */}
       <style>{`
@@ -835,18 +966,18 @@ export default function FamilyTree() {
           display: inline-flex;
           align-items: center;
           justify-content: center;
-          background: #FFFFFF;
-          border: 1px solid #E7DED4;
+          background: var(--color-surface);
+          border: 1px solid var(--color-border);
           border-radius: 12px;
-          color: #2B211B;
+          color: var(--color-text-primary);
           cursor: pointer;
           transition: all 0.2s ease;
           padding: 0;
         }
         .ft-btn-icon:hover {
-          background: #FAF7F1;
-          border-color: #B84D20;
-          color: #B84D20;
+          background: var(--color-bg);
+          border-color: var(--color-primary);
+          color: var(--color-primary);
         }
         /* Biến thể icon + nhãn chữ: bỏ width cố định 42px để chữ không tràn ra ngoài */
         .ft-btn-icon-label {
@@ -865,19 +996,19 @@ export default function FamilyTree() {
           justify-content: center;
           gap: 8px;
           padding: 0 16px;
-          background: #FFFFFF;
-          border: 1px solid #E7DED4;
+          background: var(--color-surface);
+          border: 1px solid var(--color-border);
           border-radius: 12px;
-          color: #2B211B;
+          color: var(--color-text-primary);
           font-weight: 600;
           font-size: 0.9rem;
           cursor: pointer;
           transition: all 0.2s ease;
         }
         .ft-btn-secondary:hover {
-          background: #FAF7F1;
-          border-color: #B84D20;
-          color: #B84D20;
+          background: var(--color-bg);
+          border-color: var(--color-primary);
+          color: var(--color-primary);
         }
         .ft-btn-primary {
           height: 42px;
@@ -887,315 +1018,286 @@ export default function FamilyTree() {
           justify-content: center;
           gap: 8px;
           padding: 0 16px;
-          background: #B84D20;
-          border: 1px solid #B84D20;
+          background: var(--color-primary);
+          border: 1px solid var(--color-primary);
           border-radius: 12px;
-          color: #FFFFFF;
+          color: var(--color-surface);
           font-weight: 600;
           font-size: 0.9rem;
           cursor: pointer;
           transition: all 0.2s ease;
-          box-shadow: 0 2px 6px rgba(184, 77, 32, 0.25);
+          box-shadow: 0 2px 6px rgba(var(--color-primary-rgb), 0.25);
         }
         .ft-btn-primary:hover {
-          background: #A9441C;
-          border-color: #A9441C;
+          background: var(--color-primary-dark);
+          border-color: var(--color-primary-dark);
         }
 
-        /* Container Toolbar Card */
-        .ft-toolbar-wrapper {
-          padding: 16px 20px 8px 20px;
-          display: flex;
-          justify-content: center;
-          z-index: 10;
-        }
+        /* ─── Thanh thao tác gọn ─── */
+        .family-tree-page { min-width: 0; overflow: hidden; position: relative; }
+        .family-tree-page.is-view-mode { padding-left: 0 !important; }
+        .family-tree-page.is-view-mode > .navbar,
+        .family-tree-page.is-view-mode > .sidebar,
+        .family-tree-page.is-view-mode > .mobile-backdrop { display: none !important; }
+        /* Thanh thao tác nổi ở đáy: các nút nối liền thành một thẻ, không viền */
+        .ft-toolbar-wrapper { position: absolute; left: 0; right: 0; bottom: 12px; padding: 0 8px; display: flex; justify-content: center; z-index: 30; pointer-events: none; }
         .ft-toolbar-card {
-          width: 100%;
-          background: #FFFFFF;
-          border: 1px solid #E7DED4;
-          border-radius: 20px;
-          padding: 12px 16px;
-          box-shadow: 0 4px 20px rgba(43, 33, 27, 0.05);
+          pointer-events: auto;
+          max-width: 100%;
+          background: var(--color-surface);
+          border: 1px solid var(--color-border-strong);
+          border-radius: 14px;
+          padding: 0 2px;
+          box-shadow: 0 6px 24px rgba(var(--shadow-rgb), 0.18);
           display: flex;
-          gap: 12px;
-          position: relative;
-        }
-        .ft-dropdown-anchor {
-          position: relative;
-        }
-        .ft-toolbar-row {
-          display: flex;
+          flex-wrap: nowrap;
           align-items: center;
-          justify-content: space-between;
-          gap: 10px;
+          gap: 0;
+          position: relative;
         }
+        .ft-toolbar-group { display: flex; align-items: center; gap: 0; }
+        /* Vạch ngắn ngăn cách giữa các nút */
+        .ft-toolbar-card > * + *,
+        .ft-toolbar-group > * + * { position: relative; margin-left: 2px; }
+        .ft-toolbar-card > * + *::before,
+        .ft-toolbar-group > * + *::before { content: ''; position: absolute; left: -2px; top: 0; bottom: 0; width: 1px; background: var(--color-border); pointer-events: none; }
+        .ft-zoom-group { padding: 0; border: 0; border-radius: 0; background: transparent; gap: 0; }
+        .ft-toolbar-card .ft-btn-icon,
+        .ft-toolbar-card .ft-btn-primary,
+        .ft-toolbar-card .ft-btn-secondary { height: 38px; min-height: 38px; border: 0; background: transparent; box-shadow: none; border-radius: 10px; font-size: 0.85rem; }
+        .ft-toolbar-card .ft-btn-icon:hover:not(:disabled) { background: var(--color-bg); }
+        .ft-toolbar-card .ui-btn { --btn-h: 38px; }
+        .ft-toolbar-card .ui-control { --control-h: 38px; }
+        .ft-toolbar-card .ui-control { border-radius: 10px; }
+        .ft-toolbar-card .ui-btn { border: 0; box-shadow: none; background: transparent; color: var(--color-text-primary); }
+        .ft-toolbar-card .ui-btn:hover:not(:disabled) { background: var(--color-bg); color: var(--color-primary); }
+        .ft-toolbar-card .ui-control { border: 0; background: transparent; box-shadow: none; }
+        .ft-toolbar-card .ui-control:hover:not(.is-disabled) { background: var(--color-bg); }
+        .ft-toolbar-card .ft-btn-icon { width: 38px; min-width: 38px; }
+        .ft-toolbar-card .ft-btn-icon-label { width: auto; min-width: auto; padding: 0 10px; gap: 6px; font-weight: 600; white-space: nowrap; }
+        .ft-toolbar-card .ft-btn-primary { padding: 0 12px; gap: 6px; }
+        .ft-btn-icon.is-active { background: var(--color-primary-bg); border-color: var(--color-primary); color: var(--color-primary); }
+        .ft-btn-icon:disabled { opacity: .5; cursor: not-allowed; }
+        .ft-count-badge { background: var(--color-primary); color: #fff; border-radius: 8px; font-size: 11px; padding: 1px 6px; font-weight: 700; }
+        .ft-select-wrap { display: inline-flex; align-items: center; gap: 4px; height: 34px; padding: 0 2px 0 9px; border: 1px solid var(--color-border); border-radius: 9px; background: var(--color-surface); color: var(--color-text-secondary); }
+        .ft-select-wrap svg { width: 16px; height: 16px; flex-shrink: 0; }
+        .ft-select { height: 32px; border: 0; background: transparent; color: var(--color-text-primary); font: 600 0.85rem system-ui, sans-serif; padding: 0 6px; cursor: pointer; outline: none; max-width: 180px; }
+        .ft-zoom-select { width: 92px; }
+        .ft-select:disabled { opacity: .5; cursor: not-allowed; }
+        .ft-dropdown-anchor { position: relative; }
+        .ft-menu-item { width: 100%; height: 36px !important; border: none !important; justify-content: flex-start !important; }
 
-        /* Hiển thị Responsive cho Toolbar */
-        @media (min-width: 768px) {
-          .ft-toolbar-card {
-            max-width: 860px;
-            flex-direction: row;
-            align-items: center;
-            justify-content: space-between;
-            padding: 10px 18px;
-          }
-          .ft-toolbar-row {
-            width: auto;
-            flex: 1;
-          }
+        /* ─── Bộ lọc / Xuất ─── */
+        .ft-filter-panel {
+          position: absolute; bottom: calc(100% + 10px); left: 0; z-index: 40; width: 280px; padding: 16px;
+          background: var(--color-surface); border: 1px solid var(--color-border); border-radius: 14px; box-shadow: 0 12px 32px rgba(var(--shadow-rgb), 0.12);
         }
+        .ft-filter-heading { font-size: 0.78rem; font-weight: 700; color: var(--color-text-secondary); margin-bottom: 8px; }
+        .ft-filter-check { display: flex; align-items: center; gap: 8px; font-size: 0.85rem; margin-bottom: 6px; cursor: pointer; color: var(--color-text-primary); }
+        .ft-filter-input { width: 100%; box-sizing: border-box; margin-top: 4px; height: 34px; border: 1px solid var(--color-border); border-radius: 8px; padding: 0 8px; background: var(--color-surface); color: var(--color-text-primary); font-size: 0.83rem; }
+        .ft-export-panel {
+          position: absolute; bottom: calc(100% + 10px); left: 0; z-index: 40; min-width: 160px; padding: 6px;
+          background: var(--color-surface); border: 1px solid var(--color-border); border-radius: 12px; box-shadow: 0 12px 32px rgba(var(--shadow-rgb), 0.12);
+        }
+        .ft-export-panel--right { left: auto; right: 0; }
 
+        /* ─── Vùng nội dung: ngăn danh sách + phả đồ ─── */
+        .family-tree-main-content { display: flex; flex: 1; min-height: 0; overflow: hidden; position: relative; }
+        .family-tree-canvas-region { flex: 1; min-width: 0; position: relative; overflow: hidden; background: var(--color-surface); }
+        /* Ngăn tìm kiếm nổi đè lên phả đồ full màn hình */
+        .ft-drawer {
+          position: absolute; left: 10px; top: 10px; bottom: 64px; z-index: 35;
+          width: 0; overflow: hidden; display: flex; flex-direction: column;
+          background: var(--color-surface); border: 1px solid transparent; border-radius: 16px;
+          transition: width .25s ease, border-color .25s ease;
+        }
+        .ft-drawer:not(.is-open) { border: 0; visibility: hidden; pointer-events: none; }
+        .ft-drawer.is-open { width: min(340px, calc(100% - 20px)); border-color: var(--color-border); box-shadow: 0 12px 32px rgba(var(--shadow-rgb), 0.2); }
+        .ft-drawer-head { display: flex; justify-content: space-between; align-items: center; padding: 12px 14px; border-bottom: 1px solid var(--color-border); color: var(--color-text-primary); font-size: 0.95rem; min-width: 300px; }
+        .ft-drawer-close { border: 0; background: none; cursor: pointer; color: var(--color-text-secondary); font-size: 1.1rem; }
+        .ft-drawer-search { position: relative; padding: 10px 12px; border-bottom: 1px solid var(--color-border); }
+        .ft-drawer-search-icon { position: absolute; left: 22px; top: 50%; transform: translateY(-50%); color: var(--color-text-secondary); display: flex; }
+        .ft-drawer-search input { width: 100%; height: 38px; padding: 0 10px 0 36px; background: var(--color-bg); border: 1px solid var(--color-border); border-radius: 10px; font-size: 0.875rem; color: var(--color-text-primary); outline: none; box-sizing: border-box; }
+        .ft-drawer-search input:focus { border-color: var(--color-primary); }
+        .ft-drawer-list { flex: 1; min-height: 0; overflow-y: auto; padding: 6px 8px; }
+        .ft-drawer-item { display: flex; align-items: center; gap: 4px; border-radius: 10px; border: 1px solid transparent; margin-bottom: 2px; }
+        .ft-drawer-item:hover { background: var(--color-bg); }
+        .ft-drawer-item.is-active { background: var(--color-primary-bg); border-color: var(--color-primary); }
+        .ft-drawer-item-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 8px; border: 0; background: none; cursor: pointer; text-align: left; font: inherit; }
+        .ft-drawer-avatar { width: 32px; height: 32px; border-radius: 50%; border: 1.5px solid; display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 700; flex-shrink: 0; }
+        .ft-drawer-item-text { min-width: 0; display: flex; flex-direction: column; }
+        .ft-drawer-item-name { font-size: 0.88rem; font-weight: 600; color: var(--color-text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .ft-drawer-item-sub { font-size: 0.74rem; color: var(--color-text-secondary); }
+        .ft-drawer-detail { width: 30px; height: 30px; margin-right: 4px; border: 0; border-radius: 8px; background: transparent; color: var(--color-text-secondary); cursor: pointer; font-size: 1rem; flex-shrink: 0; }
+        .ft-drawer-detail:hover { background: var(--color-surface); color: var(--color-primary); }
+        .ft-drawer-empty { text-align: center; color: #9CA3AF; padding: 32px 16px; font-size: 0.875rem; }
+        .ft-drawer-kinship { padding: 12px 14px; border-top: 1px solid var(--color-border); background: var(--color-bg); }
+        .ft-kinship-result { background: var(--color-surface); border: 1px solid var(--color-border); border-radius: 10px; padding: 10px 12px; font-size: 0.82rem; }
+
+        /* ─── Thẻ thống kê góc dưới ─── */
+        .ft-stats-card { position: absolute; right: 12px; top: 12px; z-index: 20; display: flex; flex-direction: column-reverse; align-items: flex-end; gap: 8px; max-width: calc(100% - 24px); }
+        .ft-stats-toggle {
+          display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 12px;
+          border: 1px solid var(--color-border); border-radius: 999px; background: var(--color-surface); color: var(--color-text-secondary);
+          font: 600 0.85rem system-ui, sans-serif; cursor: pointer; box-shadow: 0 4px 14px rgba(var(--shadow-rgb),0.10);
+        }
+        .ft-stats-toggle strong { color: var(--color-primary); font-size: 0.95rem; }
+        .ft-stats-toggle:hover { border-color: var(--color-primary); }
+        .ft-stats-chevron { display: flex; transform: rotate(180deg); transition: transform .2s ease; }
+        .ft-stats-chevron.is-open { transform: rotate(0deg); }
+        .ft-stats-panel { width: 300px; max-width: 100%; padding: 12px; background: var(--color-surface); border: 1px solid var(--color-border); border-radius: 14px; box-shadow: 0 12px 32px rgba(var(--shadow-rgb),0.14); }
+        .ft-stats-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+        .ft-stats-grid > div { display: flex; flex-direction: column; padding: 8px; border-radius: 10px; background: var(--color-bg); border: 1px solid var(--color-surface-alt); }
+        .ft-stats-grid span { font-size: 0.7rem; color: var(--color-text-secondary); }
+        .ft-stats-grid b { font-size: 1.05rem; color: var(--color-text-primary); }
+        .ft-stats-grid small { font-size: 0.7rem; color: var(--color-primary); font-weight: 700; }
+        .ft-stats-gens { display: flex; gap: 4px; overflow-x: auto; padding-bottom: 2px; }
+        .ft-stats-gen { display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 30px; padding: 4px 2px; border: 1px solid transparent; border-radius: 8px; background: none; cursor: pointer; }
+        .ft-stats-gen:hover { background: var(--color-bg); }
+        .ft-stats-gen.is-active { border-color: var(--color-primary); background: var(--color-primary-bg); }
+        .ft-stats-gen-bar { width: 12px; height: 44px; display: flex; align-items: flex-end; background: var(--color-surface-alt); border-radius: 4px; overflow: hidden; }
+        .ft-stats-gen-bar i { display: block; width: 100%; background: var(--color-primary); border-radius: 4px; }
+        .ft-stats-gen b { font-size: 0.72rem; color: var(--color-text-primary); }
+        .ft-stats-gen small { font-size: 0.65rem; color: var(--color-text-secondary); }
+
+        /* ─── Xem trước bản in ─── */
+        .ft-print-preview { position: fixed; inset: 0; z-index: 1050; display: flex; flex-direction: column; background: rgba(var(--shadow-rgb),0.62); }
+        .ft-print-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 10px 18px; background: var(--color-surface); border-bottom: 1px solid var(--color-border); color: var(--color-text-primary); }
+        .ft-print-toolbar label { display: inline-flex; align-items: center; gap: 6px; font-size: 0.85rem; color: var(--color-text-secondary); font-weight: 600; }
+        .ft-print-toolbar select { height: 34px; border: 1px solid var(--color-border); border-radius: 8px; padding: 0 8px; background: var(--color-surface); color: var(--color-text-primary); font-weight: 600; }
+        .ft-print-toolbar .ft-btn-primary, .ft-print-toolbar .ft-btn-secondary { height: 36px; min-height: 36px; }
+        .ft-print-scale { font-size: 0.8rem; color: var(--color-text-secondary); background: var(--color-bg); border: 1px solid var(--color-border); border-radius: 999px; padding: 3px 10px; }
+        .ft-print-scale.is-small { color: #9A3412; background: var(--color-primary-bg); border-color: #FDBA74; }
+        .ft-print-area { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+        .ft-print-sheet { position: relative; background: var(--color-surface); box-shadow: 0 12px 40px rgba(0,0,0,0.35); overflow: hidden; }
+
+        /* ─── Đang tạo file ─── */
+        .ft-export-busy { position: fixed; inset: 0; z-index: 3000; display: flex; align-items: center; justify-content: center; background: rgba(var(--shadow-rgb),0.35); cursor: progress; }
+        .ft-export-busy-card { display: flex; align-items: center; gap: 14px; padding: 18px 22px; background: var(--color-surface); border-radius: 14px; box-shadow: 0 12px 32px rgba(0,0,0,0.2); }
+        .ft-export-busy-card strong { display: block; color: var(--color-text-primary); }
+        .ft-export-busy-card small { color: var(--color-text-secondary); }
+        .ft-export-spinner { width: 28px; height: 28px; border: 3px solid var(--color-primary-bg); border-top-color: var(--color-primary); border-radius: 50%; animation: ft-spin 0.8s linear infinite; flex-shrink: 0; }
+        @keyframes ft-spin { to { transform: rotate(360deg); } }
+
+        /* ─── Màn hình nhỏ ─── */
+        @media (max-width: 900px) {
+          .ft-btn-label { display: none; }
+          .ft-toolbar-card .ft-btn-icon-label { width: 34px; min-width: 34px; padding: 0; }
+          .ft-toolbar-card .ft-btn-primary { width: 34px; padding: 0; }
+          .ft-select { max-width: 120px; }
+        }
         @media (max-width: 767px) {
-          .ft-toolbar-wrapper {
-            padding: 12px 12px 4px 12px;
-          }
-          .ft-toolbar-card {
-            max-width: 480px;
-            flex-direction: row;
-            flex-wrap: nowrap;
-            align-items: center;
-            justify-content: space-between;
-            border-radius: 18px;
-            padding: 10px 12px;
-            gap: 8px;
-            /* Không dùng overflow-x: auto ở đây vì sẽ cắt mất dropdown Lọc/Xuất */
-            overflow: visible;
-          }
-          /* Gộp 2 cụm nút thành 1 hàng duy nhất trên mobile */
-          .ft-toolbar-row {
-            width: auto;
-            display: contents;
-          }
-          .ft-toolbar-row > * {
-            flex-shrink: 0;
-          }
-          .ft-segmented-control {
-            flex: 0 0 auto;
-            padding: 3px;
-          }
-          /* Trên mobile chỉ hiện icon cho tất cả các nút trong toolbar để đủ chỗ 1 hàng */
-          .ft-btn-label,
-          .ft-segment-label {
-            display: none;
-          }
-          .ft-segment-btn {
-            flex: 0 0 auto;
-            width: 38px;
-            padding: 0;
-          }
-          .ft-btn-icon-label {
-            width: 42px;
-            min-width: 42px;
-            padding: 0;
-          }
-          .ft-toolbar-row .ft-btn-primary {
-            width: 42px;
-            min-width: 42px;
-            padding: 0;
-          }
-          /* Dropdown Lọc/Xuất: neo theo cả thẻ toolbar thay vì nút nhỏ, tránh tràn ra ngoài màn hình */
-          .ft-dropdown-anchor {
-            position: static;
-          }
+          .ft-toolbar-wrapper { bottom: 8px; }
+          .ft-drawer { left: 8px; top: 8px; bottom: 56px; }
+          .ft-drawer-head { min-width: 0; }
+          .ft-zoom-select { width: 76px; }
+          .ft-generation-select { width: 112px; }
+          .ft-dropdown-anchor { position: static; }
+          .ft-toolbar-card { overflow: visible; }
           .ft-toolbar-card .ft-filter-panel,
           .ft-toolbar-card .ft-export-panel,
-          .ft-toolbar-card .ft-export-panel--right {
-            left: 12px;
-            right: 12px;
-            width: auto;
-            min-width: 0;
-          }
-        }
-
-        .ft-zoom-container {
-          display: flex;
-          align-items: center;
-          gap: 8px;
-          background: #FAF7F1;
-          padding: 2px 4px;
-          border-radius: 12px;
-          border: 1px solid #E7DED4;
-        }
-        .ft-zoom-text {
-          font-weight: 700;
-          font-size: 0.88rem;
-          color: #2B211B;
-          min-width: 42px;
-          text-align: center;
-        }
-        .ft-segmented-control {
-          display: flex;
-          background: #FAF7F1;
-          padding: 3px;
-          border-radius: 12px;
-          border: 1px solid #E7DED4;
-          gap: 4px;
-        }
-        .ft-segment-btn {
-          flex: 1;
-          height: 36px;
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          gap: 6px;
-          border: none;
-          border-radius: 9px;
-          font-weight: 700;
-          font-size: 0.85rem;
-          cursor: pointer;
-          transition: all 0.2s ease;
-        }
-        .ft-segment-btn.active {
-          background: #B84D20;
-          color: #FFFFFF;
-          box-shadow: 0 2px 6px rgba(184, 77, 32, 0.25);
-        }
-        .ft-segment-btn.inactive {
-          background: transparent;
-          color: #756A61;
-        }
-        .ft-segment-btn.inactive:hover {
-          color: #2B211B;
-        }
-
-        .ft-filter-panel {
-          position: absolute;
-          top: calc(100% + 8px);
-          right: 0;
-          z-index: 40;
-          width: 280px;
-          padding: 16px;
-          background: #FFFFFF;
-          border: 1px solid #E7DED4;
-          border-radius: 16px;
-          box-shadow: 0 12px 32px rgba(43, 33, 27, 0.12);
-        }
-        .ft-export-panel {
-          position: absolute;
-          top: calc(100% + 8px);
-          left: 0;
-          z-index: 40;
-          min-width: 140px;
-          padding: 6px;
-          background: #FFFFFF;
-          border: 1px solid #E7DED4;
-          border-radius: 12px;
-          box-shadow: 0 12px 32px rgba(43, 33, 27, 0.12);
-        }
-        .ft-export-panel--right {
-          left: auto;
-          right: 0;
+          .ft-toolbar-card .ft-export-panel--right { position: fixed; bottom: 60px; left: 8px; right: 8px; width: auto; min-width: 0; }
         }
       `}</style>
 
-      {/* ─── TOOLBAR CARD ─── */}
+      {/* ─── THANH THAO TÁC (gọn 1 hàng) ─── */}
       <div className="ft-toolbar-wrapper">
         <div className="ft-toolbar-card">
-          {/* Cụm 1: Nút Mở danh sách | Bộ lọc */}
-          <div className="ft-toolbar-row">
-            <button className="ft-btn-icon ft-btn-icon-label" onClick={() => setLeftPanelOpen(v => !v)} title="Danh sách & tra danh xưng"
-              style={{ display: 'flex', alignItems: 'center' }}>
-              <IconList />
-              <span className="ft-btn-label">Danh sách</span>
+          <div className="ft-toolbar-group">
+            <button className={`ft-btn-icon ft-btn-icon-label${leftPanelOpen ? ' is-active' : ''}`} onClick={() => { setDrawerLimit(DRAWER_PAGE_SIZE); setLeftPanelOpen(v => !v); }}
+              title="Tìm kiếm thành viên & tra danh xưng" aria-expanded={leftPanelOpen} aria-controls="ft-member-drawer">
+              <IconSearch />
+              <span className="ft-btn-label">Tìm kiếm</span>
             </button>
 
-            <div className="ft-dropdown-anchor">
-              <button className="ft-btn-primary" style={{ height: 42, padding: '0 14px', display: 'flex', alignItems: 'center', gap: 6 }} onClick={() => setFilterOpen(v => !v)} title="Bộ lọc">
+            <div className="ft-dropdown-anchor" ref={filterAnchorRef}>
+              <button className={`ft-btn-icon ft-btn-icon-label${activeFilterCount > 0 ? ' is-active' : ''}`} onClick={() => setFilterOpen(v => !v)} title="Bộ lọc" aria-expanded={filterOpen}>
                 <IconFilter />
                 <span className="ft-btn-label">Lọc</span>
-                {activeFilterCount > 0 ? <span style={{ background: '#B84D20', color: '#fff', borderRadius: 8, fontSize: 11, padding: '1px 5px', fontWeight: 700 }}>{activeFilterCount}</span> : ''}
+                {activeFilterCount > 0 && <span className="ft-count-badge">{activeFilterCount}</span>}
               </button>
 
               {filterOpen && (
                 <div className="ft-filter-panel">
-                  <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.85rem', marginBottom: 14, cursor: 'pointer', color: '#2B211B' }}>
-                    <input type="checkbox" checked={filters.minimalView} onChange={e => setFilters(f => ({ ...f, minimalView: e.target.checked }))} />
-                    Chế độ tối giản (chỉ hiện tên)
-                  </label>
+                  <div style={{ marginBottom: 14 }}>
+                    <Switch label="Chế độ tối giản" description="Chỉ hiện tên trên thẻ" checked={filters.minimalView} onChange={checked => setFilters(f => ({ ...f, minimalView: checked }))} />
+                  </div>
 
                   <div style={{ marginBottom: 14 }}>
-                    <div style={{ fontSize: '0.78rem', fontWeight: 700, color: '#756A61', marginBottom: 6 }}>
-                      Số thế hệ: Đời 1 – {filters.maxGeneration ?? maxGenAvailable}
+                    <div className="ft-filter-heading">
+                      Hiển thị từ đời {filters.minGeneration || 1} đến {filters.maxGeneration || maxGenAvailable}
                     </div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                      <button
-                        type="button"
-                        className="ft-btn-icon"
-                        style={{ height: 36, width: 36, minWidth: 36, minHeight: 36 }}
-                        disabled={(filters.maxGeneration ?? maxGenAvailable) <= 1}
-                        onClick={() => setFilters(f => ({ ...f, maxGeneration: Math.max(1, (f.maxGeneration ?? maxGenAvailable) - 1) }))}
-                      >
-                        <IconMinus />
-                      </button>
-                      <input
-                        type="number" min={1} max={maxGenAvailable}
-                        value={filters.maxGeneration ?? maxGenAvailable}
-                        onChange={e => {
-                          const val = Number(e.target.value);
-                          setFilters(f => ({ ...f, maxGeneration: val >= maxGenAvailable ? null : val }));
-                        }}
-                        style={{ width: 50, textAlign: 'center', height: 36, border: '1px solid #E7DED4', borderRadius: 8, outline: 'none' }}
-                      />
-                      <button
-                        type="button"
-                        className="ft-btn-icon"
-                        style={{ height: 36, width: 36, minWidth: 36, minHeight: 36 }}
-                        disabled={(filters.maxGeneration ?? maxGenAvailable) >= maxGenAvailable}
-                        onClick={() => setFilters(f => ({ ...f, maxGeneration: Math.min(maxGenAvailable, (f.maxGeneration ?? maxGenAvailable) + 1) }))}
-                      >
-                        <IconPlus />
-                      </button>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                      <TextField size="sm" label="Từ đời" type="number" min={1} max={maxGenAvailable} value={filters.minGeneration || 1}
+                          onChange={event => {
+                            const value = Math.max(1, Math.min(maxGenAvailable, Number(event.target.value) || 1));
+                            setFilters(current => ({ ...current, minGeneration: value === 1 ? null : value, maxGeneration: current.maxGeneration && current.maxGeneration < value ? null : current.maxGeneration }));
+                          }} />
+                      <TextField size="sm" label="Đến đời" type="number" min={filters.minGeneration || 1} max={maxGenAvailable} value={filters.maxGeneration || maxGenAvailable}
+                          onChange={event => {
+                            const value = Math.max(filters.minGeneration || 1, Math.min(maxGenAvailable, Number(event.target.value) || maxGenAvailable));
+                            setFilters(current => ({ ...current, maxGeneration: value === maxGenAvailable ? null : value }));
+                          }} />
                     </div>
                   </div>
 
-                  <div style={{ fontSize: '0.78rem', fontWeight: 700, color: '#756A61', marginBottom: 8 }}>Tùy chọn ẩn</div>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.85rem', marginBottom: 6, cursor: 'pointer', color: '#2B211B' }}>
-                    <input type="checkbox" checked={filters.hideInLaw} onChange={e => setFilters(f => ({ ...f, hideInLaw: e.target.checked }))} />
-                    Ẩn dâu/rể
-                  </label>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.85rem', marginBottom: 6, cursor: 'pointer', color: '#2B211B' }}>
-                    <input type="checkbox" checked={filters.hideMale} onChange={e => setFilters(f => ({ ...f, hideMale: e.target.checked }))} />
-                    Ẩn Nam
-                  </label>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.85rem', marginBottom: 12, cursor: 'pointer', color: '#2B211B' }}>
-                    <input type="checkbox" checked={filters.hideFemale} onChange={e => setFilters(f => ({ ...f, hideFemale: e.target.checked }))} />
-                    Ẩn Nữ
-                  </label>
+                  <div className="ft-filter-heading">Tùy chọn ẩn</div>
+                  <div className="ft-filter-checks">
+                    <Checkbox size="sm" label="Ẩn dâu/rể" checked={filters.hideInLaw} onChange={checked => setFilters(f => ({ ...f, hideInLaw: checked }))} />
+                    <Checkbox size="sm" label="Ẩn Nam" checked={filters.hideMale} onChange={checked => setFilters(f => ({ ...f, hideMale: checked }))} />
+                    <Checkbox size="sm" label="Ẩn Nữ" checked={filters.hideFemale} onChange={checked => setFilters(f => ({ ...f, hideFemale: checked }))} />
+                    <Checkbox size="sm" label="Ẩn con nuôi" checked={filters.hideAdopted} onChange={checked => setFilters(f => ({ ...f, hideAdopted: checked }))} />
+                  </div>
 
-                  <button className="ft-btn-secondary" style={{ width: '100%', height: 36 }} onClick={resetFilters} disabled={activeFilterCount === 0}>
+                  <Button size="sm" variant="outline" color="neutral" fullWidth icon={<UiIcon name="refresh" />} onClick={resetFilters} disabled={activeFilterCount === 0}>
                     Đặt lại bộ lọc
-                  </button>
+                  </Button>
                 </div>
               )}
             </div>
+
+            <div className="ft-generation-select" title="Xem theo đời">
+              <Select
+                size="sm"
+                mobileSheet={false}
+                value={generationValue}
+                onChange={value => changeGenerationView(String(value))}
+                options={[
+                  { value: 'all', label: 'Tất cả các đời', icon: <IconTree /> },
+                  ...(generationValue === 'custom' ? [{ value: 'custom', label: `Đời ${filters.minGeneration || 1} – ${filters.maxGeneration || maxGenAvailable}`, icon: <IconTree /> }] : []),
+                  ...generationCounts.map(item => ({ value: String(item.level), label: `Đời ${item.level}`, description: `${item.count} người`, icon: <IconTree /> })),
+                ]}
+              />
+            </div>
           </div>
 
-          {/* Cụm 2: Switch Cây - Danh sách | Nút Xuất | Nút Thêm mới */}
-          <div className="ft-toolbar-row">
-            <div className="ft-segmented-control" style={{ flex: 1 }}>
-              <button className="ft-segment-btn active">
-                <IconTree /> <span className="ft-segment-label">Cây</span>
-              </button>
-              <button className="ft-segment-btn inactive" onClick={() => navigate('/members')} title="Danh sách">
-                <IconList /> <span className="ft-segment-label">Danh sách</span>
-              </button>
-            </div>
+          <ZoomControls viewRef={viewRef} listenerRef={scaleListenerRef} disabled={loading || totalMembers === 0} />
 
-            <button className="ft-btn-primary" style={{ height: 42, padding: '0 14px', display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }} onClick={() => { returnToDetailIdRef.current = null; setEditingMember(null); setModalOpen(true); }} title="Thêm thành viên">
-              <IconPlus />
-              <span className="ft-btn-label">Thêm</span>
-            </button>
+          <div className="ft-toolbar-group ft-toolbar-group-end">
+            {hasPermission('member_list.create') && (
+              <Button size="sm" icon={<UiIcon name="plus" />} onClick={() => { returnToDetailIdRef.current = null; setEditingMember(null); setModalOpen(true); }} title="Thêm thành viên">
+                <span className="ft-btn-label">Thêm</span>
+              </Button>
+            )}
 
-            <div className="ft-dropdown-anchor">
-              <button className="ft-btn-icon ft-btn-icon-label" disabled={!hasPermission('tree_view.export')} onClick={() => setExportOpen(v => !v)} title="Xuất cây gia phả"
-                style={{ display: 'flex', alignItems: 'center' }}>
+            <Button size="sm" variant="outline" color="neutral" icon={<UiIcon name="settings" />} disabled={!hasPermission('family_info.edit')} onClick={() => setSettingsOpen(true)} title={hasPermission('family_info.edit') ? 'Tùy chỉnh giao diện phả đồ' : 'Cần quyền sửa thông tin gia phả để tùy chỉnh'}>
+              <span className="ft-btn-label">Giao diện</span>
+            </Button>
+
+            <Button size="sm" variant="outline" color="neutral" icon={<IconViewMode exit={viewMode} />} onClick={toggleViewMode} title={viewMode ? 'Thoát chế độ xem (Esc)' : 'Chế độ xem toàn màn hình'}>
+              <span className="ft-btn-label">{viewMode ? 'Thoát' : 'Chế độ xem'}</span>
+            </Button>
+
+            <div className="ft-dropdown-anchor" ref={exportAnchorRef}>
+              <button className="ft-btn-icon ft-btn-icon-label" disabled={!hasPermission('tree_view.export') || !!exportBusy} onClick={() => setExportOpen(v => !v)} title="Xuất / in cây gia phả" aria-expanded={exportOpen}>
                 <IconExport />
                 <span className="ft-btn-label">Xuất</span>
               </button>
               {exportOpen && (
                 <div className="ft-export-panel ft-export-panel--right">
-                  <button className="ft-btn-secondary" style={{ width: '100%', height: 36, border: 'none', justifyContent: 'flex-start' }} onClick={() => { setExportOpen(false); exportTreePng(); }}>Tải ảnh PNG</button>
-                  <button className="ft-btn-secondary" style={{ width: '100%', height: 36, border: 'none', justifyContent: 'flex-start' }} onClick={() => { setExportOpen(false); exportTreePdf(); }}>Xuất PDF</button>
+                  <Button variant="text" color="neutral" fullWidth icon={<UiIcon name="image" />} className="ft-menu-item" onClick={() => { setExportOpen(false); exportTreePng(); }}>Tải ảnh PNG</Button>
+                  <Button variant="text" color="neutral" fullWidth icon={<UiIcon name="file" />} className="ft-menu-item" onClick={() => { setExportOpen(false); exportTreePdf(); }}>Xuất PDF</Button>
+                  <Button variant="text" color="neutral" fullWidth icon={<UiIcon name="printer" />} className="ft-menu-item" onClick={() => { setExportOpen(false); openPreview(); }}>Xem trước / in</Button>
                 </div>
               )}
             </div>
@@ -1203,107 +1305,82 @@ export default function FamilyTree() {
         </div>
       </div>
 
-      {/* Modal: Danh sách thành viên & Tra danh xưng */}
-      {leftPanelOpen && createPortal(
-        <div style={{
-          position: 'fixed', inset: 0, zIndex: 1000,
-          background: 'rgba(43,33,27,0.35)', backdropFilter: 'blur(4px)',
-          display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16
-        }} onClick={e => { if (e.target === e.currentTarget) setLeftPanelOpen(false); }}>
-          <div style={{
-            background: '#FFFFFF', borderRadius: 20,
-            boxShadow: '0 24px 64px rgba(43,33,27,0.22)',
-            width: '100%', maxWidth: 560, maxHeight: '85vh',
-            display: 'flex', flexDirection: 'column', overflow: 'hidden',
-            animation: 'modal-in 0.2s ease'
-          }}>
-            {/* Header */}
-            <div style={{ padding: '18px 22px', borderBottom: '1px solid #E7DED4', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexShrink: 0 }}>
-              <strong style={{ color: '#2B211B', fontSize: '1rem' }}>Thành viên & Tra danh xưng</strong>
-              <button onClick={() => setLeftPanelOpen(false)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#756A61', fontSize: '1.3rem', lineHeight: 1 }}>✕</button>
+      {/* Main Content Area */}
+      <div className="family-tree-main-content">
+
+        {/* ─── NGĂN DANH SÁCH (đẩy phả đồ thu hẹp lại để vẫn thấy vị trí thành viên) ─── */}
+        <aside id="ft-member-drawer" className={`ft-drawer${leftPanelOpen ? ' is-open' : ''}`} aria-label="Danh sách thành viên" aria-hidden={!leftPanelOpen}>
+          {leftPanelOpen && <>
+            <div className="ft-drawer-head">
+              <strong>Thành viên ({filteredNodes.length})</strong>
+              <button className="ft-drawer-close" onClick={() => setLeftPanelOpen(false)} aria-label="Đóng danh sách">✕</button>
             </div>
 
-            {/* Search */}
-            <div style={{ padding: '12px 18px', borderBottom: '1px solid #E7DED4', flexShrink: 0 }}>
-              <div style={{ position: 'relative' }}>
-                <div style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: '#756A61' }}><IconSearch /></div>
-                <input
-                  style={{ width: '100%', height: 40, paddingLeft: 36, paddingRight: 10, background: '#FAF7F1', border: '1px solid #E7DED4', borderRadius: 10, fontSize: '0.875rem', color: '#2B211B', outline: 'none', boxSizing: 'border-box' }}
-                  placeholder="Tìm tên thành viên..."
-                  value={searchTerm}
-                  onChange={e => setSearchTerm(e.target.value)}
-                  autoFocus
-                />
-              </div>
+            <div className="ft-drawer-search-field">
+              <TextField
+                size="sm"
+                icon={<IconSearch />}
+                placeholder="Tìm tên (không dấu cũng được)..."
+                value={searchTerm}
+                onChange={e => { setSearchTerm(e.target.value); setDrawerLimit(DRAWER_PAGE_SIZE); }}
+                onKeyDown={event => { if (event.key === 'Enter' && filteredNodes.length > 0) focusMemberOnTree(filteredNodes[0]); }}
+                aria-label="Tìm thành viên"
+                autoFocus
+              />
             </div>
 
-            {/* Member list */}
-            <div style={{ flex: 1, overflowY: 'auto', padding: '8px 12px' }}>
-              {filteredNodes.map(n => {
+            <div className="ft-drawer-list" onScroll={event => {
+              const list = event.currentTarget;
+              if (drawerLimit < filteredNodes.length && list.scrollTop + list.clientHeight >= list.scrollHeight - 200) {
+                setDrawerLimit(limit => limit + DRAWER_PAGE_SIZE);
+              }
+            }}>
+              {filteredNodes.slice(0, drawerLimit).map(n => {
                 const colors = GENDER_COLORS[n.gender] || GENDER_COLORS.other;
+                const active = String(highlightedId) === String(n.id);
                 return (
-                  <div key={n.id}
-                    onClick={() => { setSelectedNode(n); setLeftPanelOpen(false); }}
-                    style={{
-                      padding: '10px 12px', borderRadius: 12, cursor: 'pointer', marginBottom: 4,
-                      background: selectedNode?.id === n.id ? '#FEF3ED' : 'transparent',
-                      border: `1px solid ${selectedNode?.id === n.id ? '#B84D20' : 'transparent'}`,
-                      display: 'flex', alignItems: 'center', gap: 12,
-                      transition: 'all 0.14s ease',
-                    }}
-                  >
-                    <div style={{ width: 34, height: 34, borderRadius: '50%', background: colors.bg, border: `1.5px solid ${colors.border}`, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, fontWeight: 700, color: colors.text, flexShrink: 0 }}>
-                      {n.full_name?.split(' ').slice(-1)[0]?.[0]?.toUpperCase()}
-                    </div>
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ fontSize: '0.9rem', fontWeight: 600, color: '#2B211B', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{n.full_name}</div>
-                      <div style={{ fontSize: '0.76rem', color: '#756A61' }}>Đời {n.generation || 1} · {n.gender === 'male' ? 'Nam' : n.gender === 'female' ? 'Nữ' : 'Khác'}</div>
-                    </div>
+                  <div key={n.id} className={`ft-drawer-item${active ? ' is-active' : ''}`}>
+                    <button className="ft-drawer-item-main" onClick={() => focusMemberOnTree(n)} title="Xem vị trí trên phả đồ">
+                      <span className="ft-drawer-avatar" style={{ background: colors.bg, borderColor: colors.border, color: colors.text }}>
+                        {n.full_name?.split(' ').slice(-1)[0]?.[0]?.toUpperCase()}
+                      </span>
+                      <span className="ft-drawer-item-text">
+                        <span className="ft-drawer-item-name">{n.full_name}</span>
+                        <span className="ft-drawer-item-sub">Đời {n.generation || 1} · {n.gender === 'male' ? 'Nam' : n.gender === 'female' ? 'Nữ' : 'Khác'}{n.isAlive === false ? ' · Đã mất' : ''}</span>
+                      </span>
+                    </button>
+                    <button className="ft-drawer-detail" onClick={() => { focusMemberOnTree(n); setSelectedNode(n); }} title="Xem chi tiết" aria-label={`Xem chi tiết ${n.full_name}`}>ⓘ</button>
                   </div>
                 );
               })}
-              {filteredNodes.length === 0 && (
-                <div style={{ textAlign: 'center', color: '#9CA3AF', padding: '32px 16px', fontSize: '0.875rem' }}>Không tìm thấy thành viên.</div>
-              )}
+              {filteredNodes.length > drawerLimit && <div className="ft-drawer-empty">Cuộn xuống để xem thêm ({filteredNodes.length - drawerLimit} người)…</div>}
+              {filteredNodes.length === 0 && <div className="ft-drawer-empty">Không tìm thấy thành viên.</div>}
             </div>
 
-            {/* Kinship lookup section */}
-            <div style={{ padding: '16px 18px', borderTop: '1px solid #E7DED4', background: '#FAF7F1', flexShrink: 0 }}>
-              <div style={{ fontSize: '0.75rem', fontWeight: 700, color: '#756A61', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: 10 }}>Tra danh xưng nhanh</div>
+            <div className="ft-drawer-kinship">
+              <div className="ft-filter-heading" style={{ textTransform: 'uppercase', letterSpacing: '0.04em' }}>Tra danh xưng nhanh</div>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 8 }}>
-                <select style={{ width: '100%', height: 36, padding: '0 8px', background: '#FFFFFF', border: '1px solid #E7DED4', borderRadius: 8, fontSize: '0.83rem', color: '#2B211B' }}
-                  value={kinshipFrom} onChange={e => setKinshipFrom(e.target.value)}>
-                  <option value="">-- Người A --</option>
-                  {treeData.members.map(m => <option key={m.id} value={m.id}>{m.full_name}</option>)}
-                </select>
-                <select style={{ width: '100%', height: 36, padding: '0 8px', background: '#FFFFFF', border: '1px solid #E7DED4', borderRadius: 8, fontSize: '0.83rem', color: '#2B211B' }}
-                  value={kinshipTo} onChange={e => setKinshipTo(e.target.value)}>
-                  <option value="">-- Người B --</option>
-                  {treeData.members.map(m => <option key={m.id} value={m.id}>{m.full_name}</option>)}
-                </select>
+                <Select size="sm" searchable clearable mobileSheet={false} placeholder="Người A" options={treeData.members.map(m => ({ value: m.id, label: m.full_name, description: `Đời ${m.generation || 1}` }))} value={kinshipFrom} onChange={value => setKinshipFrom(value || '')} />
+                <Select size="sm" searchable clearable mobileSheet={false} placeholder="Người B" options={treeData.members.map(m => ({ value: m.id, label: m.full_name, description: `Đời ${m.generation || 1}`, disabled: String(m.id) === String(kinshipFrom) }))} value={kinshipTo} onChange={value => setKinshipTo(value || '')} />
               </div>
+              {kinshipLoading && <div style={{ fontSize: '0.8rem', color: 'var(--color-primary)', display: 'flex', alignItems: 'center', gap: 6 }}><Spinner size="sm" /> Đang tính...</div>}
               {kinship && (
-                <div style={{ background: '#FFFFFF', border: '1px solid #E7DED4', borderRadius: 10, padding: '10px 12px', fontSize: '0.82rem' }}>
-                  <div style={{ fontWeight: 700, color: '#2B211B', marginBottom: 4 }}>{kinship.description}</div>
-                  <div style={{ color: '#756A61' }}>A gọi B: <strong style={{ color: '#B84D20' }}>{kinship.aCallsB}</strong></div>
-                  <div style={{ color: '#756A61' }}>B gọi A: <strong style={{ color: '#B84D20' }}>{kinship.bCallsA}</strong></div>
+                <div className="ft-kinship-result">
+                  <div style={{ fontWeight: 700, color: 'var(--color-text-primary)', marginBottom: 4 }}>{kinship.description}</div>
+                  <div style={{ color: 'var(--color-text-secondary)' }}>A gọi B: <strong style={{ color: 'var(--color-primary)' }}>{kinship.aCallsB}</strong></div>
+                  <div style={{ color: 'var(--color-text-secondary)' }}>B gọi A: <strong style={{ color: 'var(--color-primary)' }}>{kinship.bCallsA}</strong></div>
                 </div>
               )}
             </div>
-          </div>
-        </div>,
-        document.body
-      )}
-
-      {/* Main Content Area */}
-      <div className="family-tree-main-content" style={{ display: 'flex', flex: 1, overflow: 'hidden', position: 'relative' }}>
+          </>}
+        </aside>
 
         {/* Canvas Cây Gia Phả */}
-        <div className="family-tree-canvas-region" style={{ flex: 1, position: 'relative', overflow: 'hidden' }}>
+        <div className="family-tree-canvas-region">
           {loading && (
-            <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#FAF7F1', flexDirection: 'column', gap: 12 }}>
-              <div style={{ fontSize: '2.5rem' }}>🌿</div>
-              <div style={{ color: '#756A61', fontWeight: 500 }}>Đang tải cây gia phả...</div>
+            <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'var(--color-bg)', flexDirection: 'column', gap: 12 }}>
+              <span style={{ color: 'var(--color-primary)' }}><Spinner size="lg" /></span>
+              <div style={{ color: 'var(--color-text-secondary)', fontWeight: 500 }}>Đang tải cây gia phả...</div>
             </div>
           )}
 
@@ -1311,21 +1388,13 @@ export default function FamilyTree() {
           {!loading && treeData.members.length === 0 && (
             <div style={{
               position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center',
-              flexDirection: 'column', textAlign: 'center', padding: '24px 16px', background: '#FAF7F1'
+              flexDirection: 'column', textAlign: 'center', padding: '24px 16px', background: 'var(--color-bg)'
             }}>
-              <div style={{ fontSize: '3rem', marginBottom: 16 }}>🌳</div>
-
-              <h2 style={{ fontSize: '1.25rem', fontWeight: 700, color: '#2B211B', margin: '0 0 8px 0' }}>
-                Chưa có thành viên nào
-              </h2>
-
-              <p style={{ fontSize: '0.95rem', color: '#756A61', margin: '0 0 24px 0', maxWidth: 320, lineHeight: 1.5 }}>
+                            <h2 style={{ fontSize: '1.25rem', fontWeight: 700, color: 'var(--color-text-primary)', margin: '0 0 8px 0' }}>Chưa có thành viên nào</h2>
+              <p style={{ fontSize: '0.95rem', color: 'var(--color-text-secondary)', margin: '0 0 24px 0', maxWidth: 320, lineHeight: 1.5 }}>
                 Hãy thêm thành viên đầu tiên để xây dựng cây gia phả.
               </p>
-
-              <button className="ft-btn-primary" style={{ height: 48, borderRadius: 16, padding: '0 24px', fontSize: '0.95rem' }} onClick={() => { returnToDetailIdRef.current = null; setEditingMember(null); setModalOpen(true); }}>
-                <IconPlus /> Thêm thành viên đầu tiên
-              </button>
+              {hasPermission('member_list.create') && <Button size="lg" icon={<UiIcon name="plus" />} onClick={() => { returnToDetailIdRef.current = null; setEditingMember(null); setModalOpen(true); }}>Thêm thành viên đầu tiên</Button>}
             </div>
           )}
 
@@ -1335,168 +1404,66 @@ export default function FamilyTree() {
               relationships={treeData.relationships}
               filters={filters}
               searchTerm={searchTerm}
-              selectedMember={selectedNode}
+              selectedMember={selectedNode || highlightedMember}
               onMemberSelect={setSelectedNode}
               exportRef={exportRef}
+              settings={settings}
+              focusRequest={focusRequest}
+              viewRef={viewRef}
+              onScaleChange={handleScaleChange}
             />
+          )}
+
+          {/* ─── Thẻ thống kê: bấm để mở thêm số liệu ─── */}
+          {!loading && totalMembers > 0 && (
+            <div className="ft-stats-card">
+              {statsOpen && (
+                <div className="ft-stats-panel" id="ft-stats-panel">
+                  <div className="ft-stats-grid">
+                    <div><span>Số đời</span><b>{maxGenAvailable}</b></div>
+                    <div><span>Nam</span><b>{maleCount}</b><small>{percentOf(maleCount)}%</small></div>
+                    <div><span>Nữ</span><b>{femaleCount}</b><small>{percentOf(femaleCount)}%</small></div>
+                    <div><span>Còn sống</span><b>{aliveCount}</b><small>{percentOf(aliveCount)}%</small></div>
+                    <div><span>Đã mất</span><b>{totalMembers - aliveCount}</b><small>{percentOf(totalMembers - aliveCount)}%</small></div>
+                    <div><span>Dâu / rể</span><b>{inLawCount}</b></div>
+                  </div>
+                  <div className="ft-filter-heading" style={{ marginTop: 10 }}>Số người theo đời</div>
+                  <div className="ft-stats-gens">
+                    {generationCounts.map(item => (
+                      <button key={item.level} type="button" className={`ft-stats-gen${generationValue === String(item.level) ? ' is-active' : ''}`}
+                        onClick={() => changeGenerationView(generationValue === String(item.level) ? 'all' : String(item.level))}
+                        title={`Đời ${item.level}: ${item.count} người — bấm để chỉ xem đời này`}>
+                        <span className="ft-stats-gen-bar"><i style={{ height: `${Math.max(8, item.count * 100 / maxGenerationCount)}%` }} /></span>
+                        <b>{item.count}</b>
+                        <small>Đ{item.level}</small>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+              <button type="button" className="ft-stats-toggle" onClick={() => setStatsOpen(v => !v)} aria-expanded={statsOpen} aria-controls="ft-stats-panel">
+                                <strong>{totalMembers}</strong> thành viên
+                <span className={`ft-stats-chevron${statsOpen ? ' is-open' : ''}`}><IconChevronDown /></span>
+              </button>
+            </div>
           )}
         </div>
 
-        {/* Right Detail Modal Popup */}
-        {selectedNode && createPortal(
-          <div role="dialog" aria-modal="true" onClick={event => event.target === event.currentTarget && setSelectedNode(null)} style={{ position: 'fixed', inset: 0, zIndex: 2000, background: 'rgba(43, 33, 27, 0.45)', backdropFilter: 'blur(3px)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
-            <div style={{ width: 'min(680px, 100%)', maxHeight: 'min(820px, 92vh)', background: '#FFFFFF', borderRadius: 20, display: 'flex', flexDirection: 'column', overflow: 'hidden', boxShadow: '0 20px 60px rgba(43,33,27,0.2)', border: '1px solid #E7DED4' }}>
-              <div style={{ padding: '18px 20px', borderBottom: '1px solid #E7DED4', display: 'flex', alignItems: 'flex-start', gap: 14 }}>
-                <PersonAvatar person={selectedNode} size={56} />
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                    <span style={{ fontWeight: 700, fontSize: '1.1rem', color: '#2B211B' }}>{selectedNode.full_name}</span>
-                    {!selectedNode.isAlive && (
-                      <span style={{ fontSize: '0.7rem', fontWeight: 700, padding: '2px 8px', borderRadius: 999, background: '#E7DED4', color: '#756A61' }}>Đã mất</span>
-                    )}
-                    <span style={{ fontSize: '0.7rem', fontWeight: 700, padding: '2px 8px', borderRadius: 999, background: 'rgba(184, 77, 32, 0.12)', color: '#B84D20' }}>Đời thứ {selectedNode.generation}</span>
-                  </div>
-                  <div style={{ display: 'flex', gap: 18, marginTop: 6, flexWrap: 'wrap' }}>
-                    <div style={{ fontSize: '0.82rem', color: '#756A61' }}>
-                      <span style={{ color: '#756A61' }}>Sinh: </span>
-                      {[selectedNode.birth_day, selectedNode.birth_month, selectedNode.birth_year].filter(Boolean).join('/') || selectedNode.birth_year || 'Chưa rõ'}
-                    </div>
-                    {!selectedNode.isAlive && (
-                      <div style={{ fontSize: '0.82rem', color: '#756A61' }}>
-                        <span style={{ color: '#756A61' }}>Mất: </span>
-                        {[selectedNode.death_day, selectedNode.death_month, selectedNode.death_year].filter(Boolean).join('/') || selectedNode.death_year || 'Chưa rõ'}
-                      </div>
-                    )}
-                  </div>
-                </div>
-                <button onClick={() => setSelectedNode(null)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#756A61', fontSize: '1.2rem', padding: 4 }}>✕</button>
-              </div>
-
-              <div style={{ flex: 1, overflowY: 'auto', padding: 20, display: 'grid', gridTemplateColumns: '1.3fr 1fr', gap: 18, alignItems: 'start' }}>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 16, minWidth: 0 }}>
-                  {descendantStats && descendantStats.totalChildren > 0 && (
-                    <div>
-                      <div style={{ fontSize: '0.75rem', fontWeight: 700, color: '#756A61', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: 8 }}>Hậu duệ</div>
-                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8 }}>
-                        <div style={{ background: '#FAF7F1', borderRadius: 12, padding: '10px 12px', border: '1px solid #E7DED4' }}>
-                          <div style={{ fontSize: '0.7rem', color: '#756A61', marginBottom: 2 }}>Con ruột</div>
-                          <div style={{ fontWeight: 700, fontSize: '1.05rem', color: '#2B211B' }}>{descendantStats.totalChildren}</div>
-                          <div style={{ fontSize: '0.72rem', color: '#756A61', marginTop: 2 }}>
-                            ♂ {descendantStats.sonCount}&nbsp;&nbsp;♀ {descendantStats.daughterCount}
-                          </div>
-                        </div>
-                        <div style={{ background: '#FAF7F1', borderRadius: 12, padding: '10px 12px', border: '1px solid #E7DED4' }}>
-                          <div style={{ fontSize: '0.7rem', color: '#756A61', marginBottom: 2 }}>Dâu / Rể</div>
-                          <div style={{ fontSize: '0.78rem', color: '#2B211B', fontWeight: 600 }}>Dâu {descendantStats.daughtersInLaw}</div>
-                          <div style={{ fontSize: '0.78rem', color: '#2B211B', fontWeight: 600 }}>Rể {descendantStats.sonsInLaw}</div>
-                        </div>
-                        <div style={{ background: '#FAF7F1', borderRadius: 12, padding: '10px 12px', border: '1px solid #E7DED4' }}>
-                          <div style={{ fontSize: '0.7rem', color: '#756A61', marginBottom: 2 }}>Cháu</div>
-                          <div style={{ fontSize: '0.78rem', color: '#2B211B', fontWeight: 600 }}>Nội {descendantStats.paternalGrandchildren}</div>
-                          <div style={{ fontSize: '0.78rem', color: '#2B211B', fontWeight: 600 }}>Ngoại {descendantStats.maternalGrandchildren}</div>
-                        </div>
-                      </div>
-                    </div>
-                  )}
-
-                  <div>
-                    {[
-                      ['Giới tính', selectedNode.gender === 'male' ? 'Nam' : selectedNode.gender === 'female' ? 'Nữ' : 'Khác'],
-                      ['Tên húy', selectedNode.taboo_name || null],
-                      ['Tên tự / khác', selectedNode.courtesy_name || null],
-                      ['Thứ tự sinh', selectedNode.birth_order ? `Con thứ ${selectedNode.birth_order}` : null],
-                      ['Ngày sinh ÂL', selectedNode.birth_date_lunar || null],
-                      ['Ngày mất ÂL', !selectedNode.isAlive ? (selectedNode.death_date_lunar || null) : null],
-                    ].filter(([, v]) => v != null).map(([label, value]) => (
-                      <div key={label} style={{ display: 'grid', gridTemplateColumns: '110px 1fr', gap: 12, alignItems: 'baseline', padding: '8px 0', borderBottom: '1px solid #E7DED4' }}>
-                        <div style={{ fontSize: '0.75rem', fontWeight: 700, color: '#756A61', textTransform: 'uppercase' }}>{label}</div>
-                        <div style={{ fontSize: '0.875rem', color: '#2B211B', fontWeight: 600 }}>{value}</div>
-                      </div>
-                    ))}
-                  </div>
-
-                  <div>
-                    <div style={{ fontSize: '0.75rem', fontWeight: 700, color: '#756A61', textTransform: 'uppercase', marginBottom: 6 }}>Ghi chú</div>
-                    <div style={{ background: '#FAF7F1', border: '1px solid #E7DED4', borderRadius: 10, padding: '10px 12px', fontSize: '0.85rem', color: selectedNode.note || selectedNode.biography ? '#2B211B' : '#756A61', fontStyle: selectedNode.note || selectedNode.biography ? 'normal' : 'italic', lineHeight: 1.5 }}>
-                      {selectedNode.note || selectedNode.biography || 'Chưa có ghi chú.'}
-                    </div>
-                  </div>
-
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                    <div style={{ fontSize: '0.75rem', fontWeight: 700, color: '#756A61', textTransform: 'uppercase' }}>Gia đình</div>
-
-                    <div>
-                      <div style={{ fontSize: '0.72rem', fontWeight: 700, color: '#756A61', marginBottom: 6 }}>Bố / Mẹ</div>
-                      {selectedParents.length === 0 && <div style={{ fontSize: '.82rem', color: '#756A61', fontStyle: 'italic' }}>Chưa có thông tin.</div>}
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                        {selectedParents.map(relation => {
-                          const parent = nodeById.get(String(relation.person_a)) || nodeById.get(relation.person_a);
-                          return (
-                            <div key={relation.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '4px 0' }}>
-                              <button onClick={() => setSelectedNode(parent || null)} style={{ display: 'flex', alignItems: 'center', gap: 10, border: 0, background: 'none', padding: 0, cursor: 'pointer', flex: 1, textAlign: 'left' }}>
-                                <PersonAvatar person={parent} size={32} />
-                                <span style={{ color: '#2B211B', fontSize: '0.85rem', fontWeight: 600 }}>{parent?.full_name || 'Không rõ'}</span>
-                              </button>
-                              {hasPermission('relationship.manage') && <button className="ft-btn-secondary" style={{ height: 28, padding: '0 8px', fontSize: '0.75rem' }} disabled={relationSaving} onClick={() => handleRelationDelete(relation)}>Xóa</button>}
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-
-                    <div>
-                      <div style={{ fontSize: '0.72rem', fontWeight: 700, color: '#756A61', marginBottom: 6 }}>Vợ / Chồng</div>
-                      {selectedSpouses.length === 0 && <div style={{ fontSize: '.82rem', color: '#756A61', fontStyle: 'italic' }}>Chưa có thông tin.</div>}
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                        {selectedSpouses.map(relation => {
-                          const spouseId = relation.person_a === selectedNode.id ? relation.person_b : relation.person_a;
-                          const spouse = nodeById.get(String(spouseId)) || nodeById.get(spouseId);
-                          return (
-                            <div key={relation.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '4px 0' }}>
-                              <button onClick={() => setSelectedNode(spouse || null)} style={{ display: 'flex', alignItems: 'center', gap: 10, border: 0, background: 'none', padding: 0, cursor: 'pointer', flex: 1, textAlign: 'left' }}>
-                                <PersonAvatar person={spouse} size={32} />
-                                <span style={{ color: '#2B211B', fontSize: '0.85rem', fontWeight: 600 }}>{spouse?.full_name || 'Không rõ'}</span>
-                              </button>
-                              {hasPermission('relationship.manage') && <button className="ft-btn-secondary" style={{ height: 28, padding: '0 8px', fontSize: '0.75rem' }} disabled={relationSaving} onClick={() => handleRelationDelete(relation)}>Xóa</button>}
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                <div style={{ background: '#FAF7F1', border: '1px solid #E7DED4', borderRadius: 12, padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
-                  <div style={{ fontSize: '0.8rem', fontWeight: 700, color: '#2B211B' }}>Liên hệ</div>
-                  <div>
-                    <div style={{ fontSize: '0.7rem', color: '#756A61', marginBottom: 2 }}>Số điện thoại</div>
-                    <div style={{ fontSize: '0.85rem', color: selectedNode.phone_number ? '#2B211B' : '#756A61', fontStyle: selectedNode.phone_number ? 'normal' : 'italic' }}>{selectedNode.phone_number || 'Chưa cập nhật'}</div>
-                  </div>
-                  <div>
-                    <div style={{ fontSize: '0.7rem', color: '#756A61', marginBottom: 2 }}>Nghề nghiệp</div>
-                    <div style={{ fontSize: '0.85rem', color: selectedNode.occupation ? '#2B211B' : '#756A61', fontStyle: selectedNode.occupation ? 'normal' : 'italic' }}>{selectedNode.occupation || 'Chưa cập nhật'}</div>
-                  </div>
-                  <div>
-                    <div style={{ fontSize: '0.7rem', color: '#756A61', marginBottom: 2 }}>Nơi ở hiện tại</div>
-                    <div style={{ fontSize: '0.85rem', color: selectedNode.current_residence ? '#2B211B' : '#756A61', fontStyle: selectedNode.current_residence ? 'normal' : 'italic' }}>{selectedNode.current_residence || 'Chưa cập nhật'}</div>
-                  </div>
-                </div>
-              </div>
-
-              <div style={{ padding: '12px 20px', borderTop: '1px solid #E7DED4', display: 'flex', gap: 10 }}>
-                <button className="ft-btn-secondary" style={{ flex: 1 }}
-                  onClick={() => { returnToDetailIdRef.current = selectedNode.id; setEditingMember(selectedNode); setModalOpen(true); setSelectedNode(null); }}>
-                  Sửa thông tin
-                </button>
-                <button className="ft-btn-secondary" style={{ flex: 1, borderColor: 'rgba(239,68,68,0.3)', color: '#ef4444' }}
-                  onClick={() => handleDelete(selectedNode.id)}>
-                  Xóa
-                </button>
-              </div>
-            </div>
-          </div>,
-          document.body
-        )}
+        {/* Popup chi tiết thành viên */}
+        <MemberViewModal
+          open={Boolean(selectedNode)}
+          member={selectedNode}
+          onClose={() => setSelectedNode(null)}
+          descendantStats={descendantStats}
+          parents={selectedParents}
+          spouses={selectedSpouses}
+          nodeById={nodeById}
+          onNodeClick={node => setSelectedNode(node)}
+          hasManagePermission={hasPermission('relationship.manage') && !relationSaving}
+          onRelationDelete={handleRelationDelete}
+          onOpenProfile={node => openMemberProfile(navigate, location, node.id)}
+          onDelete={hasPermission('member_list.delete') ? node => handleDelete(node.id) : undefined}
+        />
       </div>{/* end family-tree-main-content */}
 
       <MemberFormModal

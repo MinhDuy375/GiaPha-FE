@@ -1,0 +1,50 @@
+/* Trang thông tin dòng họ */
+.fi-page { max-width: 900px; margin: 0 auto; position: relative; isolation: isolate; }
+
+/* Nền song long chầu ngọc, mờ và cố định giữa khung nhìn */
+.fi-page::before {
+  content: '';
+  position: fixed;
+  z-index: -1;
+  inset: 0;
+  background: url('/backgrounds/song-long-chau-ngoc.svg') center / calc((min(100vw, 100vh) + max(100vw, 100vh)) / 2) auto no-repeat;
+  filter: var(--bg-art-filter);
+  opacity: .22;
+  pointer-events: none;
+}
+
+.fi-title { margin: 0 0 20px; text-align: center; font-size: 1.6rem; color: var(--color-text-primary); }
+
+.fi-card { position: relative; padding: 28px; background: #fff; }
+
+/* Lưới 6 cột: nguyên quán | người lập (3+3), dân tộc 2 cột + ngày giỗ 4 cột (2/3 bề ngang) */
+.fi-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 16px; }
+.fi-grid > .fi-span-6 { grid-column: span 6; }
+.fi-grid > .fi-span-3 { grid-column: span 3; }
+.fi-grid > .fi-span-2 { grid-column: span 2; }
+.fi-grid > .fi-span-4 { grid-column: span 4; }
+
+/* Bốn góc hoa văn */
+.fi-corner { position: absolute; z-index: 1; background-size: 100% 100%; background-repeat: no-repeat; pointer-events: none; }
+
+.fi-lunar-pick { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+
+.fi-note { margin: 0; color: var(--color-text-muted); font-size: .86rem; }
+
+/* Ngày giỗ năm nay / năm sau */
+.fi-year-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.fi-year-card { display: grid; gap: 10px; padding: 14px 16px; border: 1px solid var(--color-border); border-radius: 12px; background: var(--color-surface); box-shadow: 0 1px 6px rgba(60, 40, 10, .06); }
+.fi-year-card h3 { margin: 0; font-size: .95rem; color: var(--color-text-primary); }
+.fi-year-card h3 span { color: var(--color-primary); }
+.fi-date-row { display: grid; gap: 4px; }
+.fi-date-label { font-size: .72rem; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--color-text-muted); }
+.fi-date-boxes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.fi-date-box { display: grid; gap: 2px; padding: 6px 8px; border-radius: 8px; background: var(--color-primary-bg); text-align: center; }
+.fi-date-box small { font-size: .68rem; color: var(--color-text-muted); }
+.fi-date-box strong { font-size: 1.1rem; color: var(--color-text-primary); }
+
+@media (max-width: 640px) {
+  .fi-grid > * { grid-column: span 6 !important; }
+  .fi-year-grid { grid-template-columns: 1fr; }
+  .fi-card { padding: 20px; }
+}

@@ -1,7 +1,9 @@
-import React, { useState } from "react";
+import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../contexts/AuthContext";
 import familyTreeService from "../services/familyTreeService";
+import { PasswordStrength, PasswordMatchHint } from "../components/PasswordInputs";
+import { PASSWORD_MIN_LENGTH, validatePassword } from "../utils/passwordRules";
 
 const IconLock = () => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -25,47 +27,6 @@ const IconAlert = () => (
   </svg>
 );
 
-function PasswordStrength({ password }) {
-  const checks = [
-    { label: "Ít nhất 8 ký tự", ok: password.length >= 8 },
-    { label: "Có chữ hoa", ok: /[A-Z]/.test(password) },
-    { label: "Có chữ số", ok: /[0-9]/.test(password) },
-  ];
-  const score = checks.filter(c => c.ok).length;
-  const colors = ["#ef4444", "#f97316", "#22c55e"];
-  const labels = ["Yếu", "Trung bình", "Mạnh"];
-
-  if (!password) return null;
-  return (
-    <div style={{ marginTop: "10px" }}>
-      <div style={{ display: "flex", gap: "4px", marginBottom: "8px" }}>
-        {[0, 1, 2].map(i => (
-          <div key={i} style={{
-            flex: 1, height: "4px", borderRadius: "2px",
-            background: i < score ? colors[score - 1] : "var(--color-border)",
-            transition: "background 0.3s ease"
-          }} />
-        ))}
-      </div>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-        <span style={{ fontSize: "0.75rem", color: score > 0 ? colors[score - 1] : "var(--color-text-secondary)", fontWeight: 600 }}>
-          {score > 0 ? labels[score - 1] : ""}
-        </span>
-        <div style={{ display: "flex", gap: "12px" }}>
-          {checks.map(c => (
-            <span key={c.label} style={{ fontSize: "0.7rem", color: c.ok ? "#22c55e" : "var(--color-text-tertiary)", display: "flex", alignItems: "center", gap: "3px" }}>
-              <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke={c.ok ? "#22c55e" : "var(--color-text-tertiary)"} strokeWidth="3">
-                {c.ok ? <polyline points="20 6 9 17 4 12" /> : <line x1="18" y1="6" x2="6" y2="18" />}
-              </svg>
-              {c.label}
-            </span>
-          ))}
-        </div>
-      </div>
-    </div>
-  );
-}
-
 export default function ChangePassword() {
   const [form, setForm] = useState({ oldPassword: "", newPassword: "", confirmPassword: "" });
   const [showOld, setShowOld] = useState(false);
@@ -83,15 +44,20 @@ export default function ChangePassword() {
       setError("Mật khẩu xác nhận không khớp.");
       return;
     }
-    if (form.newPassword.length < 6) {
-      setError("Mật khẩu mới phải có ít nhất 6 ký tự.");
+    const passwordError = validatePassword(form.newPassword);
+    if (passwordError) {
+      setError(passwordError);
       return;
     }
     setError(""); setLoading(true);
     try {
       await changePassword(form.oldPassword, form.newPassword);
-      const trees = await familyTreeService.getMyTrees();
-      navigate(Array.isArray(trees) && trees.length > 0 ? "/select-tree" : "/onboarding");
+      if (user?.systemRole === 'system_admin') {
+        navigate("/system-admin");
+      } else {
+        const trees = await familyTreeService.getMyTrees();
+        navigate(Array.isArray(trees) && trees.length > 0 ? "/select-tree" : "/onboarding");
+      }
     } catch (err) {
       setError(err.response?.data?.message || "Đổi mật khẩu thất bại. Vui lòng thử lại.");
     } finally {
@@ -122,7 +88,7 @@ export default function ChangePassword() {
           <div style={{ marginTop: "40px" }}>
             {[
               "Không chia sẻ mật khẩu với người khác",
-              "Dùng ít nhất 8 ký tự, kết hợp chữ và số",
+              `Dùng ít nhất ${PASSWORD_MIN_LENGTH} ký tự, kết hợp chữ hoa và chữ số`,
               "Đặt mật khẩu khác với các tài khoản khác",
             ].map((tip) => (
               <div key={tip} style={{ display: "flex", alignItems: "flex-start", gap: "10px", marginBottom: "14px", color: "rgba(255,255,255,0.8)", fontSize: "0.875rem", lineHeight: 1.5 }}>
@@ -171,7 +137,7 @@ export default function ChangePassword() {
               <div className="form-input-wrapper">
                 <span className="form-input-icon"><IconLock /></span>
                 <input id="cp-new" type={showNew ? "text" : "password"} className="form-input has-suffix"
-                  placeholder="Tối thiểu 8 ký tự..."
+                  placeholder={`Tối thiểu ${PASSWORD_MIN_LENGTH} ký tự...`}
                   value={form.newPassword} onChange={set("newPassword")}
                   autoComplete="new-password" required />
                 <button type="button" className="form-input-suffix" onClick={() => setShowNew(!showNew)}
@@ -191,11 +157,7 @@ export default function ChangePassword() {
                   value={form.confirmPassword} onChange={set("confirmPassword")}
                   autoComplete="new-password" required />
               </div>
-              {form.confirmPassword && form.newPassword !== form.confirmPassword && (
-                <p style={{ color: "#ef4444", fontSize: "0.8125rem", marginTop: "6px", display: "flex", alignItems: "center", gap: "4px" }}>
-                  <IconAlert /> Mật khẩu xác nhận không khớp
-                </p>
-              )}
+              <PasswordMatchHint password={form.newPassword} confirm={form.confirmPassword} />
             </div>
 
             <button type="submit" id="btn-change-password" className="btn btn-primary btn-full btn-lg" disabled={loading}>

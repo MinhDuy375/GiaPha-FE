@@ -1,6 +1,10 @@
 ﻿import axios from 'axios';
+import { getAuthItem, removeAuthItem, setAuthItem } from './authStorage';
 
 export const API_ORIGIN = import.meta.env.VITE_API_BASE_URL;
+
+// Đổi đường dẫn file tải lên (/uploads/...) thành URL đầy đủ
+export const assetUrl = (path) => (!path ? null : /^(https?:|data:|blob:)/.test(path) ? path : `${API_ORIGIN}${path}`);
 
 const api = axios.create({
   baseURL: `${API_ORIGIN}/api`,
@@ -12,7 +16,7 @@ const api = axios.create({
 // Interceptor đính kèm Token vào Header của mọi request
 api.interceptors.request.use(
   (config) => {
-    const token = localStorage.getItem('accessToken');
+    const token = getAuthItem('accessToken');
     if (token) {
       config.headers.Authorization = 'Bearer ' + token;
     }
@@ -27,11 +31,14 @@ api.interceptors.response.use(
   async (error) => {
     const originalRequest = error.config;
 
-    if (error.response?.status === 401 && !originalRequest._retry) {
+    const url = originalRequest?.url || '';
+    const isAuthEndpoint = /\/auth\/(login|register|refresh|forgot-password|reset-password)/i.test(url);
+
+    if (error.response?.status === 401 && !originalRequest._retry && !isAuthEndpoint) {
       originalRequest._retry = true;
 
       try {
-        const refreshToken = localStorage.getItem('refreshToken');
+        const refreshToken = getAuthItem('refreshToken');
         if (!refreshToken) {
           throw new Error('No refresh token available');
         }
@@ -42,14 +49,14 @@ api.interceptors.response.use(
 
         const { accessToken, refreshToken: newRefreshToken } = response.data;
 
-        localStorage.setItem('accessToken', accessToken);
-        localStorage.setItem('refreshToken', newRefreshToken);
+        setAuthItem('accessToken', accessToken);
+        setAuthItem('refreshToken', newRefreshToken);
 
         originalRequest.headers.Authorization = 'Bearer ' + accessToken;
         return api(originalRequest);
       } catch (refreshError) {
-        localStorage.removeItem('accessToken');
-        localStorage.removeItem('refreshToken');
+        removeAuthItem('accessToken');
+        removeAuthItem('refreshToken');
         window.location.href = '/login';
         return Promise.reject(refreshError);
       }

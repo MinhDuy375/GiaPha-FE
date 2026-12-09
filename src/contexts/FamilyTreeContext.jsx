@@ -1,23 +1,22 @@
-﻿import React, { createContext, useState, useEffect, useContext } from 'react';
+import { createContext, useState, useContext, useCallback } from 'react';
 import authService from '../services/authService';
 
 const FamilyTreeContext = createContext(null);
 
 export const FamilyTreeProvider = ({ children }) => {
-  const [currentTreeId, setCurrentTreeId] = useState(null);
-  const [currentTreeName, setCurrentTreeName] = useState(null);
-  const [role, setRole] = useState(null);
-  const [permissions, setPermissions] = useState([]);
-
-  useEffect(() => {
+  const [initialSelection] = useState(() => {
     const treeId = localStorage.getItem('currentFamilyTreeId');
-    if (treeId) {
-      setCurrentTreeId(treeId);
-      setCurrentTreeName(localStorage.getItem('currentFamilyTreeName'));
-      setRole(authService.getRole());
-      setPermissions(authService.getPermissions());
-    }
-  }, []);
+    return treeId ? {
+      treeId,
+      treeName: localStorage.getItem('currentFamilyTreeName'),
+      role: authService.getRole(),
+      permissions: authService.getPermissions()
+    } : { treeId: null, treeName: null, role: null, permissions: [] };
+  });
+  const [currentTreeId, setCurrentTreeId] = useState(initialSelection.treeId);
+  const [currentTreeName, setCurrentTreeName] = useState(initialSelection.treeName);
+  const [role, setRole] = useState(initialSelection.role);
+  const [permissions, setPermissions] = useState(initialSelection.permissions);
 
   const selectTree = async (treeId, treeName) => {
     const data = await authService.selectTree(treeId, treeName);
@@ -32,7 +31,12 @@ export const FamilyTreeProvider = ({ children }) => {
     return permissions.includes(permissionCode);
   };
 
-  const clearSelectedTree = () => {
+  const updateCurrentTreeName = (name) => {
+    setCurrentTreeName(name);
+    localStorage.setItem('currentFamilyTreeName', name);
+  };
+
+  const clearSelectedTree = useCallback(() => {
     localStorage.removeItem('currentFamilyTreeId');
     localStorage.removeItem('currentFamilyTreeName');
     localStorage.removeItem('role');
@@ -41,7 +45,7 @@ export const FamilyTreeProvider = ({ children }) => {
     setCurrentTreeName(null);
     setRole(null);
     setPermissions([]);
-  };
+  }, []);
 
   const value = {
     currentTreeId,
@@ -50,6 +54,7 @@ export const FamilyTreeProvider = ({ children }) => {
     permissions,
     selectTree,
     hasPermission,
+    updateCurrentTreeName,
     clearSelectedTree
   };
 
