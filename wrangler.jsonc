@@ -1,0 +1,11 @@
+{
+  // Deploy FE lên Cloudflare Workers (static assets). Build: npm run build, Deploy: npx wrangler deploy
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "giapha-fe",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "./dist",
+    // Route không có file tương ứng (vd /members) trả về index.html để React Router xử lý
+    "not_found_handling": "single-page-application"
+  }
+}
